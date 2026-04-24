@@ -1,0 +1,13 @@
+proxy:
+  enabled: true
+  auto_detect: true
+  type: http
+  host: 127.0.0.1
+  port: 7890
+  username: ''
+  password: ''
+messenger:
+  mode: semi
+  daily_limit: 50
+  interval_min: 30
+  interval_max: 120

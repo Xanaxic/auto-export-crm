@@ -1,0 +1,148 @@
+from PyQt6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
+    QHeaderView, QMessageBox, QMenu
+)
+from PyQt6.QtCore import Qt
+from core.database import LeadManager
+
+
+class LeadsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setup_ui()
+        self.load_data()
+
+    def setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setSpacing(16)
+
+        # 筛选栏
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(QLabel("状态筛选:"))
+        self.status_filter = QComboBox()
+        self.status_filter.addItems(["全部", "new", "contacted", "quoted", "dead"])
+        self.status_filter.currentTextChanged.connect(self.load_data)
+        filter_row.addWidget(self.status_filter)
+
+        filter_row.addWidget(QLabel("平台筛选:"))
+        self.platform_filter = QComboBox()
+        self.platform_filter.addItems(["全部", "Google", "Instagram", "WhatsApp"])
+        self.platform_filter.currentTextChanged.connect(self.load_data)
+        filter_row.addWidget(self.platform_filter)
+
+        filter_row.addWidget(QLabel("关键词:"))
+        self.keyword_filter = QLineEdit()
+        self.keyword_filter.setPlaceholderText("输入关键词搜索...")
+        self.keyword_filter.returnPressed.connect(self.load_data)
+        filter_row.addWidget(self.keyword_filter)
+
+        self.search_btn = QPushButton("搜索")
+        self.search_btn.setObjectName("primary_btn")
+        self.search_btn.clicked.connect(self.load_data)
+        filter_row.addWidget(self.search_btn)
+        filter_row.addStretch()
+        layout.addLayout(filter_row)
+
+        # 操作按钮
+        action_row = QHBoxLayout()
+        self.export_btn = QPushButton("导出 Excel")
+        self.export_btn.clicked.connect(self.export_excel)
+        action_row.addWidget(self.export_btn)
+        action_row.addStretch()
+        layout.addLayout(action_row)
+
+        # 客户列表
+        self.table = QTableWidget()
+        self.table.setColumnCount(8)
+        self.table.setHorizontalHeaderLabels([
+            "ID", "名称", "平台", "联系方式", "国家", "关键词", "状态", "创建时间"
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 60)
+        self.table.setColumnWidth(3, 180)
+        self.table.setColumnWidth(6, 80)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.show_context_menu)
+        layout.addWidget(self.table)
+
+        # 统计栏
+        self.stats_label = QLabel("共 0 条记录")
+        layout.addWidget(self.stats_label)
+
+    def load_data(self):
+        status = self.status_filter.currentText()
+        platform = self.platform_filter.currentText()
+        keyword = self.keyword_filter.text().strip()
+
+        if status == "全部":
+            status = None
+        if platform == "全部":
+            platform = None
+        if not keyword:
+            keyword = None
+
+        leads = LeadManager.get_all(status=status, platform=platform, keyword=keyword)
+
+        self.table.setRowCount(len(leads))
+        for i, lead in enumerate(leads):
+            self.table.setItem(i, 0, QTableWidgetItem(str(lead.get("id", ""))))
+            self.table.setItem(i, 1, QTableWidgetItem(lead.get("name", "")))
+            self.table.setItem(i, 2, QTableWidgetItem(lead.get("platform", "")))
+            self.table.setItem(i, 3, QTableWidgetItem(lead.get("contact", "")))
+            self.table.setItem(i, 4, QTableWidgetItem(lead.get("country", "")))
+            self.table.setItem(i, 5, QTableWidgetItem(lead.get("keyword", "")))
+            self.table.setItem(i, 6, QTableWidgetItem(lead.get("status", "")))
+            self.table.setItem(i, 7, QTableWidgetItem(str(lead.get("created_at", ""))))
+
+        self.stats_label.setText(f"共 {len(leads)} 条记录")
+
+    def show_context_menu(self, position):
+        row = self.table.rowAt(position.y())
+        if row < 0:
+            return
+
+        menu = QMenu(self)
+        copy_action = menu.addAction("复制联系方式")
+        copy_msg_action = menu.addAction("复制私信消息")
+        menu.addSeparator()
+        status_menu = menu.addMenu("更新状态")
+        for s in ["new", "contacted", "quoted", "dead"]:
+            action = status_menu.addAction(s)
+            action.triggered.connect(lambda checked, st=s, r=row: self.update_status(r, st))
+
+        action = menu.exec(self.table.viewport().mapToGlobal(position))
+        if action == copy_action:
+            contact = self.table.item(row, 3).text()
+            from PyQt6.QtWidgets import QApplication
+            QApplication.clipboard().setText(contact)
+        elif action == copy_msg_action:
+            name = self.table.item(row, 1).text() or "朋友"
+            msg = f"Hi {name}, we are a professional car export company from China. Would you be interested in our catalog?"
+            from PyQt6.QtWidgets import QApplication
+            QApplication.clipboard().setText(msg)
+
+    def update_status(self, row, status):
+        lead_id = int(self.table.item(row, 0).text())
+        LeadManager.update_status(lead_id, status)
+        self.load_data()
+
+    def export_excel(self):
+        try:
+            import pandas as pd
+            from pathlib import Path
+            leads = LeadManager.get_all(limit=10000)
+            if not leads:
+                QMessageBox.information(self, "提示", "暂无数据可导出")
+                return
+            df = pd.DataFrame(leads)
+            path = Path.home() / "Desktop" / "leads_export.xlsx"
+            df.to_excel(path, index=False)
+            QMessageBox.information(self, "成功", f"已导出到: {path}")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"导出失败: {e}")
+
+    def refresh(self):
+        self.load_data()

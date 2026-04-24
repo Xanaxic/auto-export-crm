@@ -1,0 +1,35 @@
+{
+  "templates": [
+    {
+      "id": "en_greeting_1",
+      "name": "英文标准问候",
+      "lang": "en",
+      "content": "Hi {name}, we are a professional car export company from China. We supply new and used vehicles at competitive prices. Would you be interested in our latest catalog?"
+    },
+    {
+      "id": "en_greeting_2",
+      "name": "英文简洁版",
+      "lang": "en",
+      "content": "Hello {name}! Looking for reliable car suppliers from China? We export to {country} with full documentation support. Let's talk!"
+    },
+    {
+      "id": "ru_greeting_1",
+      "name": "俄语标准问候",
+      "lang": "ru",
+      "content": "Здравствуйте, {name}! Мы — профессиональная компания по экспорту автомобилей из Китая. Интересует каталог?"
+    },
+    {
+      "id": "ar_greeting_1",
+      "name": "阿拉伯语标准问候",
+      "lang": "ar",
+      "content": "السلام عليكم {name}، نحن شركة لتصدير السيارات من الصين. هل تريد الحصول على أحدث العروض؟"
+    },
+    {
+      "id": "es_greeting_1",
+      "name": "西班牙语标准问候",
+      "lang": "es",
+      "content": "Hola {name}, somos una empresa de exportación de automóviles de China. Ofrecemos precios competitivos y documentación completa. ¿Te interesa?"
+    }
+  ],
+  "variables": ["{name}", "{platform}", "{keyword}", "{country}"]
+}
