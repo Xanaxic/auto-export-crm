@@ -1,5 +1,8 @@
 proxy:
   enabled: true
+  # auto_detect=true 时，软件会自动检测系统代理（环境变量或常见端口）
+  # 如果 Clash/V2Ray 已设置"系统代理"，保持 true 即可
+  # 如果要手动指定代理，改为 false 并填写下方 host/port
   auto_detect: true
   type: http
   host: 127.0.0.1

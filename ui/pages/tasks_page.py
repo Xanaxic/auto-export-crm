@@ -1,7 +1,9 @@
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QTableWidget, QTableWidgetItem, QHeaderView, QPushButton
+    QTableWidget, QTableWidgetItem, QHeaderView, QPushButton,
+    QMessageBox, QMenu
 )
+from PyQt6.QtCore import Qt
 from core.database import JobManager
 
 
@@ -36,6 +38,8 @@ class TasksPage(QWidget):
         self.table.setColumnWidth(0, 70)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.show_context_menu)
         layout.addWidget(self.table)
 
         # 统计
@@ -49,7 +53,9 @@ class TasksPage(QWidget):
         self.table.setRowCount(len(jobs))
 
         for i, job in enumerate(jobs):
-            self.table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
+            item_id = QTableWidgetItem(str(i + 1))
+            item_id.setData(Qt.ItemDataRole.UserRole, job.get("id", 0))
+            self.table.setItem(i, 0, item_id)
             self.table.setItem(i, 1, QTableWidgetItem(job.get("keyword", "")))
             self.table.setItem(i, 2, QTableWidgetItem(job.get("platform", "")))
             self.table.setItem(i, 3, QTableWidgetItem(str(job.get("target_count", ""))))
@@ -58,6 +64,34 @@ class TasksPage(QWidget):
             self.table.setItem(i, 6, QTableWidgetItem(str(job.get("started_at", ""))))
 
         self.stats_label.setText(f"最近 {len(jobs)} 条任务")
+
+    def show_context_menu(self, position):
+        row = self.table.rowAt(position.y())
+        if row < 0:
+            return
+
+        menu = QMenu(self)
+        delete_action = menu.addAction("删除")
+        delete_action.setStyleSheet("color: #ef4444;")
+
+        action = menu.exec(self.table.viewport().mapToGlobal(position))
+        if action == delete_action:
+            self.delete_task(row)
+
+    def delete_task(self, row):
+        job_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        keyword = self.table.item(row, 1).text()
+        reply = QMessageBox.question(
+            self,
+            "确认删除",
+            f"确定要删除任务 \"{keyword}\" 吗？\n此操作不可恢复。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            JobManager.delete(job_id)
+            self.load_data()
+            QMessageBox.information(self, "已删除", "任务已删除")
 
     def refresh(self):
         self.load_data()

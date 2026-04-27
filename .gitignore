@@ -20,14 +20,10 @@ wheels/
 .installed.cfg
 *.egg
 
-# Virtual environments
+# Virtual environment
 venv/
 env/
 ENV/
-
-# PyInstaller
-*.manifest
-*.spec
 
 # IDE
 .vscode/
@@ -35,11 +31,10 @@ ENV/
 *.swp
 *.swo
 
-# Data & Logs
-data/leads.db
-data/logs/*.log
+# Database & Data
+data/
 *.db
+*.sqlite3
 
-# OS
-.DS_Store
-Thumbs.db
+# Debug / Test files
+test_*.py

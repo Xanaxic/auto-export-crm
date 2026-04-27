@@ -156,6 +156,14 @@ class LeadManager:
         conn.close()
         return stats
 
+    @staticmethod
+    def delete(lead_id):
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM leads WHERE id = ?", (lead_id,))
+        conn.commit()
+        conn.close()
+
 
 class JobManager:
     @staticmethod
@@ -199,6 +207,14 @@ class JobManager:
         rows = cursor.fetchall()
         conn.close()
         return [dict(row) for row in rows]
+
+    @staticmethod
+    def delete(job_id):
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM scrape_jobs WHERE id = ?", (job_id,))
+        conn.commit()
+        conn.close()
 
 
 class LogManager:

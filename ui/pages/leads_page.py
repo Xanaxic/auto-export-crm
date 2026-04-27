@@ -115,6 +115,9 @@ class LeadsPage(QWidget):
         for s in ["new", "contacted", "quoted", "dead"]:
             action = status_menu.addAction(s)
             action.triggered.connect(lambda checked, st=s, r=row: self.update_status(r, st))
+        menu.addSeparator()
+        delete_action = menu.addAction("删除")
+        delete_action.setStyleSheet("color: #ef4444;")
 
         action = menu.exec(self.table.viewport().mapToGlobal(position))
         if action == copy_action:
@@ -126,6 +129,23 @@ class LeadsPage(QWidget):
             msg = f"Hi {name}, we are a professional car export company from China. Would you be interested in our catalog?"
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(msg)
+        elif action == delete_action:
+            self.delete_lead(row)
+
+    def delete_lead(self, row):
+        lead_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        name = self.table.item(row, 1).text()
+        reply = QMessageBox.question(
+            self,
+            "确认删除",
+            f"确定要删除客户 \"{name}\" 吗？\n此操作不可恢复。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            LeadManager.delete(lead_id)
+            self.load_data()
+            QMessageBox.information(self, "已删除", "客户已删除")
 
     def update_status(self, row, status):
         lead_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))

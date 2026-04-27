@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from core.database import JobManager, LeadManager
+from platforms.google import GoogleScraper
 
 
 class ScrapeWorker(QThread):
@@ -12,34 +13,40 @@ class ScrapeWorker(QThread):
     progress_signal = pyqtSignal(int, int)  # current, total
     finished_signal = pyqtSignal(int)
 
-    def __init__(self, keyword, platform, target_count, parent=None):
+    def __init__(self, keyword, platform, target_count, region="", parent=None):
         super().__init__(parent)
         self.keyword = keyword
         self.platform = platform
         self.target_count = target_count
+        self.region = region
         self._is_running = True
 
     def run(self):
         self.log_signal.emit(f"[任务开始] 平台: {self.platform} | 关键词: {self.keyword}")
-        # TODO: 实际采集逻辑将在阶段二实现
-        # 模拟采集过程
-        import time
-        import random
-        for i in range(min(5, self.target_count)):
-            if not self._is_running:
-                self.log_signal.emit("[任务已取消]")
-                return
-            delay = random.randint(1, 3)
-            time.sleep(delay)
-            self.log_signal.emit(f"  采集中... {i+1}/{self.target_count} (模拟)")
-            self.progress_signal.emit(i + 1, self.target_count)
 
-        self.log_signal.emit(f"[任务完成] 共采集 {min(5, self.target_count)} 条记录")
-        self.finished_signal.emit(min(5, self.target_count))
+        if self.platform != "Google":
+            self.log_signal.emit(f"[暂不支持] {self.platform} 采集引擎待开发")
+            self.finished_signal.emit(0)
+            return
+
+        try:
+            scraper = GoogleScraper()
+            results = scraper.search(
+                keyword=self.keyword,
+                target_count=self.target_count,
+                region=self.region,
+                log_callback=lambda msg: self.log_signal.emit(msg),
+                progress_callback=lambda cur, tot: self.progress_signal.emit(cur, tot),
+                stop_check=lambda: not self._is_running,
+            )
+            self.finished_signal.emit(len(results))
+        except Exception as e:
+            self.log_signal.emit(f"[错误] 采集异常: {e}")
+            self.finished_signal.emit(0)
 
     def stop(self):
         self._is_running = False
-        self.wait(2000)
+        self.wait(5000)
 
 
 class ScrapePage(QWidget):
@@ -54,25 +61,24 @@ class ScrapePage(QWidget):
 
         # 统计卡片
         stats_layout = QHBoxLayout()
+        self.stat_numbers = []
         stats = [
             ("今日采集", "0", "#3b82f6"),
             ("累计客户", "0", "#22c55e"),
             ("进行中", "0", "#f59e0b"),
         ]
         for label, value, color in stats:
-            card = QWidget()
-            card.setObjectName("stat_card")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(20, 20, 20, 20)
-            card_layout.setSpacing(6)
-            num_lbl = QLabel(value)
-            num_lbl.setObjectName("stat_number")
-            num_lbl.setStyleSheet(f"color: {color};")
-            txt_lbl = QLabel(label)
-            txt_lbl.setObjectName("stat_label")
-            card_layout.addWidget(num_lbl)
-            card_layout.addWidget(txt_lbl)
+            card, num_lbl = self._setup_stat_card(label, value, color)
+            self.stat_numbers.append(num_lbl)
             stats_layout.addWidget(card)
+
+        # 刷新按钮
+        self.refresh_stats_btn = QPushButton("刷新")
+        self.refresh_stats_btn.setObjectName("primary_btn")
+        self.refresh_stats_btn.setMinimumWidth(80)
+        self.refresh_stats_btn.clicked.connect(self.refresh_stats)
+        stats_layout.addWidget(self.refresh_stats_btn)
+        stats_layout.addStretch()
         layout.addLayout(stats_layout)
 
         # 采集配置
@@ -153,20 +159,21 @@ class ScrapePage(QWidget):
         keyword = self.keyword_input.text().strip()
         platform = self.platform_combo.currentText()
         count = self.count_spin.value()
+        region = self.region_input.text().strip()
 
         if not keyword:
             QMessageBox.warning(self, "提示", "请输入关键词")
             return
 
         # 创建任务记录
-        JobManager.create(keyword, platform, count)
+        self._current_job_id = JobManager.create(keyword, platform, count)
 
         self.log_area.clear()
         self.progress_bar.setValue(0)
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
 
-        self.worker = ScrapeWorker(keyword, platform, count)
+        self.worker = ScrapeWorker(keyword, platform, count, region)
         self.worker.log_signal.connect(self.append_log)
         self.worker.progress_signal.connect(self.update_progress)
         self.worker.finished_signal.connect(self.on_finished)
@@ -180,7 +187,6 @@ class ScrapePage(QWidget):
 
     def append_log(self, msg):
         self.log_area.append(msg)
-        # 自动滚动到底部
         scrollbar = self.log_area.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
 
@@ -191,10 +197,57 @@ class ScrapePage(QWidget):
     def on_finished(self, count):
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
-        self.progress_bar.setValue(100)
-        self.append_log(f"[任务结束] 采集完成，请到「客户池」查看结果")
+        if count > 0:
+            self.progress_bar.setValue(100)
+        else:
+            self.progress_bar.setValue(0)
+        self.append_log(f"[任务结束] 共采集 {count} 条，请到「客户池」查看结果")
+        # 更新任务记录
+        if hasattr(self, "_current_job_id") and self._current_job_id:
+            status = "completed" if count > 0 else "failed"
+            JobManager.update_progress(self._current_job_id, count, status=status)
+        self.refresh_stats()
 
     def refresh(self):
-        from core.database import LeadManager
+        self.refresh_stats()
+
+    def refresh_stats(self):
+        from core.database import LeadManager, get_connection
         stats = LeadManager.get_stats()
-        # TODO: 刷新统计卡片数据
+        total = stats.get("total", 0)
+
+        # 今日采集
+        conn = get_connection()
+        cursor = conn.cursor()
+        from datetime import date
+        today = date.today().isoformat()
+        cursor.execute(
+            "SELECT COUNT(*) as cnt FROM leads WHERE DATE(created_at) = ?",
+            (today,),
+        )
+        today_count = cursor.fetchone()["cnt"]
+        cursor.execute(
+            "SELECT COUNT(*) as cnt FROM scrape_jobs WHERE status = 'running'"
+        )
+        running_count = cursor.fetchone()["cnt"]
+        conn.close()
+
+        values = [str(today_count), str(total), str(running_count)]
+        for i, val in enumerate(values):
+            if i < len(self.stat_numbers):
+                self.stat_numbers[i].setText(val)
+
+    def _setup_stat_card(self, label, value, color):
+        card = QWidget()
+        card.setObjectName("stat_card")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(20, 20, 20, 20)
+        card_layout.setSpacing(6)
+        num_lbl = QLabel(value)
+        num_lbl.setObjectName("stat_number")
+        num_lbl.setStyleSheet(f"color: {color};")
+        txt_lbl = QLabel(label)
+        txt_lbl.setObjectName("stat_label")
+        card_layout.addWidget(num_lbl)
+        card_layout.addWidget(txt_lbl)
+        return card, num_lbl
