@@ -29,12 +29,13 @@ class TasksPage(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels([
-            "ID", "关键词", "平台", "目标数量", "实际采集", "状态", "开始时间"
+            "序号", "关键词", "平台", "目标数量", "实际采集", "状态", "开始时间"
         ])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 60)
+        self.table.setColumnWidth(0, 70)
         self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
         layout.addWidget(self.table)
 
         # 统计
@@ -48,7 +49,7 @@ class TasksPage(QWidget):
         self.table.setRowCount(len(jobs))
 
         for i, job in enumerate(jobs):
-            self.table.setItem(i, 0, QTableWidgetItem(str(job.get("id", ""))))
+            self.table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
             self.table.setItem(i, 1, QTableWidgetItem(job.get("keyword", "")))
             self.table.setItem(i, 2, QTableWidgetItem(job.get("platform", "")))
             self.table.setItem(i, 3, QTableWidgetItem(str(job.get("target_count", ""))))

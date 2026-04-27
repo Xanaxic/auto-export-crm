@@ -1,7 +1,8 @@
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QSpinBox, QComboBox, QPushButton,
-    QCheckBox, QGroupBox, QMessageBox, QTextEdit, QRadioButton, QButtonGroup
+    QCheckBox, QGroupBox, QMessageBox, QTextEdit, QRadioButton, QButtonGroup,
+    QSizePolicy
 )
 from pathlib import Path
 import json
@@ -101,7 +102,10 @@ class SettingsPage(QWidget):
         tmpl_layout = QVBoxLayout(tmpl_group)
         self.tmpl_text = QTextEdit()
         self.tmpl_text.setPlaceholderText("可用变量: {name} {platform} {keyword} {country}")
-        self.tmpl_text.setMaximumHeight(120)
+        self.tmpl_text.setMinimumHeight(180)
+        self.tmpl_text.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
         tmpl_layout.addWidget(self.tmpl_text)
         layout.addWidget(tmpl_group)
 

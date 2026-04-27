@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QFont, QIcon
 
-from ui.styles import LIGHT_STYLE
+from ui.styles import GLASS_STYLE
 from ui.pages.scrape_page import ScrapePage
 from ui.pages.leads_page import LeadsPage
 from ui.pages.tasks_page import TasksPage
@@ -19,8 +19,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("汽车出口获客系统")
-        self.setMinimumSize(1100, 700)
-        self.resize(1280, 800)
+        self.setMinimumSize(1300, 850)
+        self.resize(1400, 900)
 
         # 初始化数据库
         init_database()
@@ -35,7 +35,7 @@ class MainWindow(QMainWindow):
         # 左侧导航栏
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("nav_list")
-        self.nav_list.setFixedWidth(180)
+        self.nav_list.setFixedWidth(210)
         self.nav_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         nav_items = [
@@ -48,16 +48,17 @@ class MainWindow(QMainWindow):
         for text, name in nav_items:
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, name)
-            item.setSizeHint(QSize(180, 50))
+            item.setSizeHint(QSize(210, 54))
             self.nav_list.addItem(item)
 
         self.nav_list.currentRowChanged.connect(self.on_nav_changed)
 
         # 右侧内容区
         right_widget = QWidget()
+        right_widget.setObjectName("main_bg")
         right_layout = QVBoxLayout(right_widget)
-        right_layout.setContentsMargins(20, 20, 20, 20)
-        right_layout.setSpacing(16)
+        right_layout.setContentsMargins(28, 28, 28, 28)
+        right_layout.setSpacing(20)
 
         # 顶部标题栏
         title_bar = QHBoxLayout()
@@ -70,7 +71,6 @@ class MainWindow(QMainWindow):
         # 分隔线
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet("color: #e5e7eb;")
         right_layout.addWidget(line)
 
         # 内容页面堆叠器
@@ -118,7 +118,7 @@ class MainWindow(QMainWindow):
 
 def run():
     app = QApplication(sys.argv)
-    app.setStyleSheet(LIGHT_STYLE)
+    app.setStyleSheet(GLASS_STYLE)
     app.setFont(QFont("Microsoft YaHei", 10))
 
     window = MainWindow()

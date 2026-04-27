@@ -56,7 +56,7 @@ class LeadsPage(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels([
-            "ID", "名称", "平台", "联系方式", "国家", "关键词", "状态", "创建时间"
+            "序号", "名称", "平台", "联系方式", "国家", "关键词", "状态", "创建时间"
         ])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -64,6 +64,7 @@ class LeadsPage(QWidget):
         self.table.setColumnWidth(3, 180)
         self.table.setColumnWidth(6, 80)
         self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_context_menu)
         layout.addWidget(self.table)
@@ -88,7 +89,9 @@ class LeadsPage(QWidget):
 
         self.table.setRowCount(len(leads))
         for i, lead in enumerate(leads):
-            self.table.setItem(i, 0, QTableWidgetItem(str(lead.get("id", ""))))
+            item_id = QTableWidgetItem(str(i + 1))
+            item_id.setData(Qt.ItemDataRole.UserRole, lead.get("id", 0))
+            self.table.setItem(i, 0, item_id)
             self.table.setItem(i, 1, QTableWidgetItem(lead.get("name", "")))
             self.table.setItem(i, 2, QTableWidgetItem(lead.get("platform", "")))
             self.table.setItem(i, 3, QTableWidgetItem(lead.get("contact", "")))
@@ -125,7 +128,7 @@ class LeadsPage(QWidget):
             QApplication.clipboard().setText(msg)
 
     def update_status(self, row, status):
-        lead_id = int(self.table.item(row, 0).text())
+        lead_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         LeadManager.update_status(lead_id, status)
         self.load_data()
 
