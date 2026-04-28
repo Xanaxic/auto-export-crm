@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from core.database import JobManager, LeadManager
 from platforms.google import GoogleScraper
+from platforms.instagram import InstagramScraper
 
 
 class ScrapeWorker(QThread):
@@ -24,17 +25,43 @@ class ScrapeWorker(QThread):
     def run(self):
         self.log_signal.emit(f"[任务开始] 平台: {self.platform} | 关键词: {self.keyword}")
 
-        if self.platform != "Google":
+        if self.platform == "Google":
+            self._run_google()
+        elif self.platform == "Instagram":
+            self._run_instagram()
+        else:
             self.log_signal.emit(f"[暂不支持] {self.platform} 采集引擎待开发")
             self.finished_signal.emit(0)
-            return
 
+    def _run_google(self):
         try:
             scraper = GoogleScraper()
             results = scraper.search(
                 keyword=self.keyword,
                 target_count=self.target_count,
                 region=self.region,
+                log_callback=lambda msg: self.log_signal.emit(msg),
+                progress_callback=lambda cur, tot: self.progress_signal.emit(cur, tot),
+                stop_check=lambda: not self._is_running,
+            )
+            self.finished_signal.emit(len(results))
+        except Exception as e:
+            self.log_signal.emit(f"[错误] 采集异常: {e}")
+            self.finished_signal.emit(0)
+
+    def _run_instagram(self):
+        """Instagram 采集：把关键词当作 hashtag 使用"""
+        try:
+            # Instagram 默认有界面模式
+            scraper = InstagramScraper(headless=False)
+            # 按逗号/空格拆分关键词为多个 hashtag
+            tags = [t.strip().lstrip("#") for t in self.keyword.replace(",", " ").split() if t.strip()]
+            if not tags:
+                tags = ["cardealer", "carexport"]
+            results = scraper.search(
+                keyword="",
+                hashtags=tags,
+                target_count=self.target_count,
                 log_callback=lambda msg: self.log_signal.emit(msg),
                 progress_callback=lambda cur, tot: self.progress_signal.emit(cur, tot),
                 stop_check=lambda: not self._is_running,
@@ -102,7 +129,7 @@ class ScrapePage(QWidget):
         keyword_row = QHBoxLayout()
         keyword_row.addWidget(QLabel("关键词:"))
         self.keyword_input = QLineEdit()
-        self.keyword_input.setPlaceholderText("例如: car exporter Dubai, auto dealer Russia")
+        self.keyword_input.setPlaceholderText("Google: car exporter Dubai  |  Instagram: cardealer, carexport")
         keyword_row.addWidget(self.keyword_input)
         config_layout.addLayout(keyword_row)
 
