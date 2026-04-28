@@ -171,15 +171,17 @@ class ScraperBase:
         self._is_cdp = True
         self.headless = False  # CDP 模式总是有界面
 
-        cdp_url = f"http://localhost:{port}"
-        print(f"[CDP] 正在连接到 Chrome (端口 {port})...")
+        cdp_url = f"http://127.0.0.1:{port}"
+        print(f"[CDP] 正在连接到 Chrome (127.0.0.1:{port})...")
 
         try:
             self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
         except Exception as e:
             print(f"[CDP] 连接失败: {e}")
-            print("[CDP] 请确保 Chrome 已启动并开启调试端口：")
-            print(f'       chrome.exe --remote-debugging-port={port}')
+            print("[CDP] 请确保已从 Windows 手动启动 Chrome：")
+            print(f"      1. 完全关闭所有 Chrome 窗口")
+            print(f"      2. Win+R 运行: chrome.exe --remote-debugging-port={port}")
+            print(f"      3. 确认 Chrome 窗口出现后，再启动采集")
             raise
 
         # 复用 Chrome 已有的默认 context（含所有 Cookie/登录态）

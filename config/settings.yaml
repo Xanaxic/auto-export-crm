@@ -15,7 +15,7 @@ proxy:
 # 使用前需要手动启动 Chrome：chrome.exe --remote-debugging-port=9222
 browser:
   cdp:
-    enabled: false
+    enabled: true
     port: 9222
 
 messenger:
