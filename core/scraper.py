@@ -115,6 +115,18 @@ def load_proxy_config():
     return None
 
 
+def load_cdp_config():
+    """加载 CDP 配置，返回 (enabled, port)"""
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+    except Exception:
+        return False, 9222
+
+    cdp = cfg.get("browser", {}).get("cdp", {})
+    return cdp.get("enabled", False), cdp.get("port", 9222)
+
+
 # 真实的桌面端 User-Agent 池（Chrome 稳定版）
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -141,10 +153,56 @@ class ScraperBase:
         self.context: BrowserContext = None
         self.page: Page = None
         self._playwright = None
+        self._browser = None  # CDP 模式下的 browser 对象
+        self._is_cdp = False
 
     def start(self):
-        """启动浏览器，使用持久化上下文 + 自然行为预热"""
+        """启动浏览器。CDP 模式连真实 Chrome，否则自启浏览器"""
         self._playwright = sync_playwright().start()
+
+        cdp_enabled, cdp_port = load_cdp_config()
+        if cdp_enabled:
+            self._start_cdp(cdp_port)
+        else:
+            self._start_builtin()
+
+    def _start_cdp(self, port: int):
+        """CDP 模式：连接到用户已打开的 Chrome"""
+        self._is_cdp = True
+        self.headless = False  # CDP 模式总是有界面
+
+        cdp_url = f"http://localhost:{port}"
+        print(f"[CDP] 正在连接到 Chrome (端口 {port})...")
+
+        try:
+            self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
+        except Exception as e:
+            print(f"[CDP] 连接失败: {e}")
+            print("[CDP] 请确保 Chrome 已启动并开启调试端口：")
+            print(f'       chrome.exe --remote-debugging-port={port}')
+            raise
+
+        # 复用 Chrome 已有的默认 context（含所有 Cookie/登录态）
+        if self._browser.contexts:
+            self.context = self._browser.contexts[0]
+            print(f"[CDP] ✓ 已连接，复用现有浏览器会话（{len(self._browser.contexts)} 个上下文）")
+        else:
+            self.context = self._browser.new_context()
+            print("[CDP] ✓ 已连接，创建新上下文")
+
+        # 使用已有的 page 或新建
+        pages = self.context.pages
+        if pages:
+            self.page = pages[0]
+        else:
+            self.page = self.context.new_page()
+
+        print("[CDP] 使用真实浏览器，无需预热")
+        self.random_delay(1, 3)
+
+    def _start_builtin(self):
+        """内置模式：Playwright 自启 Chromium"""
+        self._is_cdp = False
         proxy = load_proxy_config()
         USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -245,16 +303,43 @@ class ScraperBase:
             print(f"[预热] 访问 Google 首页失败（可忽略）: {e}")
 
     def close(self):
-        """关闭浏览器（保留用户数据目录，供下次复用）"""
-        if self.context:
-            self.context.close()
+        """关闭浏览器会话。CDP 模式只断开连接不关浏览器"""
+        if self._is_cdp:
+            # CDP 模式：只关闭我们打开的页面，不动用户的浏览器
+            if self.page and not self.page.is_closed():
+                try:
+                    self.page.close()
+                except Exception:
+                    pass
+            self.page = None
             self.context = None
+            if self._browser:
+                try:
+                    self._browser.close()  # 断开 CDP 连接，不关浏览器
+                except Exception:
+                    pass
+                self._browser = None
+        else:
+            if self.context:
+                self.context.close()
+                self.context = None
+
         if self._playwright:
             self._playwright.stop()
             self._playwright = None
 
     def relaunch_headful(self, goto_url: str = ""):
-        """检测到人机验证时，关闭无头模式，重新启动有界面浏览器（复用同一 Profile）"""
+        """检测到人机验证时，切换到有界面模式"""
+        if self._is_cdp:
+            # CDP 模式：浏览器已经是有界面的，导航到验证页即可
+            print("[切换] CDP 模式，浏览器已可见，等待用户处理验证...")
+            if goto_url:
+                try:
+                    self.page.goto(goto_url, wait_until="domcontentloaded", timeout=30000)
+                except Exception:
+                    pass
+            return
+
         print("[切换] 检测到人机验证，切换到有界面模式...")
         self.close()
         self.headless = False
@@ -268,7 +353,16 @@ class ScraperBase:
         print("[切换] 已弹出浏览器窗口，请手动完成验证")
 
     def relaunch_headless(self, goto_url: str = ""):
-        """验证通过后，关闭有界面窗口，切回无头模式继续采集"""
+        """验证通过后，切回无头模式"""
+        if self._is_cdp:
+            # CDP 模式：不需要切换
+            if goto_url:
+                try:
+                    self.page.goto(goto_url, wait_until="domcontentloaded", timeout=30000)
+                except Exception:
+                    pass
+            return
+
         print("[切换] 验证已通过，关闭浏览器窗口，切回无头模式...")
         self.close()
         self.headless = True

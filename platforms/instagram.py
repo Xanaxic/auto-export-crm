@@ -14,9 +14,9 @@ from core.database import LeadManager, get_connection
 # Instagram 配置文件
 INSTAGRAM_CONFIG = {
     "daily_limit": 20,
-    "cooldown_interval": 5,
-    "cooldown_seconds": 45,
-    "warmup_seconds": 30,
+    "cooldown_interval": 3,
+    "cooldown_seconds": 60,
+    "warmup_seconds": 90,
 }
 
 
@@ -28,9 +28,9 @@ def _load_instagram_config():
             cfg = yaml.safe_load(f)
         ig_cfg = cfg.get("instagram", {})
         INSTAGRAM_CONFIG["daily_limit"] = ig_cfg.get("daily_limit", 20)
-        INSTAGRAM_CONFIG["cooldown_interval"] = ig_cfg.get("cooldown_interval", 5)
-        INSTAGRAM_CONFIG["cooldown_seconds"] = ig_cfg.get("cooldown_seconds", 45)
-        INSTAGRAM_CONFIG["warmup_seconds"] = ig_cfg.get("warmup_seconds", 30)
+        INSTAGRAM_CONFIG["cooldown_interval"] = ig_cfg.get("cooldown_interval", 3)
+        INSTAGRAM_CONFIG["cooldown_seconds"] = ig_cfg.get("cooldown_seconds", 60)
+        INSTAGRAM_CONFIG["warmup_seconds"] = ig_cfg.get("warmup_seconds", 90)
     except Exception:
         pass  # 配置文件不存在或格式错误，使用默认值
 
@@ -238,12 +238,12 @@ class InstagramScraper(ScraperBase):
                         progress(len(results), target_count)
                         log(f"  ✓ {len(results)}. {info.get('full_name', username)[:40]}")
 
-                    # 个人主页间长延迟
-                    self.random_delay(5, 12)
+                    # 个人主页间长延迟（拟人：8-20 秒随机）
+                    self.random_delay(8, 20)
                     profile_count_since_cooldown += 1
 
-                # hashtag 间长延迟
-                self.random_delay(8, 15)
+                # hashtag 间长延迟（拟人：12-25 秒随机）
+                self.random_delay(12, 25)
 
         except Exception as e:
             log(f"[异常] {e}")
@@ -488,13 +488,30 @@ class InstagramScraper(ScraperBase):
             scroll_count += 1
 
             # 滚动（加保护，防止 page 已关闭导致崩溃）
+            # 拟人：滚动幅度有变化，偶尔少滚一点（像在看帖）
             try:
-                self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.8)")
+                if random.random() < 0.2:
+                    # 20% 概率小幅度滚动（像在仔细看某个帖子）
+                    self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.3)")
+                else:
+                    self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.8)")
             except Exception as e:
                 log(f"  [警告] 页面滚动失败（页面可能已关闭）: {e}")
                 break
 
-            self.random_delay(2, 5)
+            # 偶尔停顿久一点（假装认真看帖）
+            if random.random() < 0.15:
+                self.random_delay(4, 10)
+            else:
+                self.random_delay(2, 5)
+
+            # 偶尔回滚一点（像错过什么又回头看）
+            if random.random() < 0.1:
+                try:
+                    self.page.evaluate("window.scrollBy(0, -window.innerHeight * 0.2)")
+                    self.random_delay(1, 3)
+                except Exception:
+                    pass
 
             # 检测是否触底或被限制
             try:
@@ -864,48 +881,81 @@ class InstagramScraper(ScraperBase):
         return False
 
     def _warm_up_instagram(self, log: Callable[[str], None]):
-        """采集前预热：自然浏览首页，建立真人行为画像"""
+        """采集前预热：模拟真实用户自然浏览（首页→Explore→Reels）"""
         warmup = INSTAGRAM_CONFIG["warmup_seconds"]
         if warmup <= 0:
             return
 
-        log(f"[安全] 账号预热 {warmup} 秒（模拟真人浏览）...")
+        log(f"[安全] 账号预热 {warmup} 秒（模拟真实用户浏览）...")
         try:
-            # 回到首页
+            # ── 阶段1：首页自然浏览（约 60%）──
             self.page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=30000)
             self.random_delay(3, 6)
             self._dismiss_popups()
 
+            home_time = int(warmup * 0.6)
             elapsed = 0
-            while elapsed < warmup:
-                # 随机滚动
+            while elapsed < home_time:
                 scroll_distance = random.randint(200, 600)
                 self.page.evaluate(f"window.scrollBy(0, {scroll_distance})")
                 self.random_delay(2, 5)
 
-                # 偶尔暂停看内容（模拟阅读）
-                if random.random() < 0.3:
-                    self.random_delay(3, 8)
+                # 偶尔停下来"看"内容
+                if random.random() < 0.35:
+                    self.random_delay(4, 10)
 
-                # 偶尔回到顶部（模拟重新浏览）
-                if random.random() < 0.1:
+                # 偶尔回到顶部
+                if random.random() < 0.12:
                     self.page.evaluate("window.scrollTo(0, 0)")
                     self.random_delay(2, 4)
 
                 elapsed += random.randint(4, 8)
+            log(f"  [预热] 首页浏览完成，转到 Explore...")
 
-            log("[安全] 预热完成 ✓")
+            # ── 阶段2：Explore 页面（约 25%）──
+            self.page.goto("https://www.instagram.com/explore/", wait_until="domcontentloaded", timeout=30000)
+            self.random_delay(3, 6)
+            self._dismiss_popups()
+
+            explore_time = int(warmup * 0.25)
+            elapsed = 0
+            while elapsed < explore_time:
+                self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.6)")
+                self.random_delay(3, 7)
+
+                # 偶尔看某个帖子（但不真的点进去）
+                if random.random() < 0.15:
+                    self.random_delay(5, 10)
+
+                elapsed += random.randint(5, 10)
+            log(f"  [预热] Explore 浏览完成，回到首页...")
+
+            # ── 阶段3：回到首页稍作停留（约 15%）──
+            self.page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=30000)
+            self.random_delay(4, 8)
+            self._dismiss_popups()
+
+            remaining = warmup - (int(warmup * 0.6) + int(warmup * 0.25))
+            if remaining > 5:
+                self.random_delay(remaining, remaining + 5)
+
+            log("[安全] 预热完成 ✓ — 已建立真实用户画像")
             self.random_delay(2, 4)
         except Exception as e:
             log(f"[安全] 预热失败（可忽略）: {e}")
 
     def _natural_browse(self, log: Callable[[str], None], seconds: int = 30):
-        """自然浏览行为：回到首页随便看看，降低机械化特征"""
+        """自然浏览行为：首页 + Explore 随机切换，降低机械化特征"""
         if seconds <= 0:
             return
         log(f"[安全] 自然浏览 {seconds} 秒（降低检测风险）...")
         try:
-            self.page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=30000)
+            # 随机选择首页或 Explore
+            dest = random.choice([
+                "https://www.instagram.com/",
+                "https://www.instagram.com/explore/",
+            ])
+            self.page.goto(dest, wait_until="domcontentloaded", timeout=30000)
             self.random_delay(2, 5)
             self._dismiss_popups()
 
@@ -915,9 +965,16 @@ class InstagramScraper(ScraperBase):
                 scroll_amount = random.randint(150, 500)
                 self.page.evaluate(f"window.scrollBy(0, {scroll_amount})")
                 self.random_delay(1.5, 4)
+
+                # 偶尔来回滚动
                 if random.random() < 0.15:
                     self.page.evaluate("window.scrollTo(0, 0)")
                     self.random_delay(2, 3)
+
+                # 偶尔停很久（假装认真看帖）
+                if random.random() < 0.1:
+                    self.random_delay(6, 15)
+
         except Exception as e:
             log(f"[安全] 自然浏览失败（可忽略）: {e}")
 
