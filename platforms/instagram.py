@@ -128,6 +128,16 @@ class InstagramScraper(ScraperBase):
                     break
 
                 # 每次进入新 hashtag 前检测账号状态
+                # 先检查可解的人机验证
+                if self._check_security_challenge():
+                    self._handle_challenge(log, should_stop, f"#{tag}")
+                    # 验证后需要重新导航到 hashtag
+                    try:
+                        self._search_hashtag(tag, log)
+                    except Exception:
+                        continue
+
+                # 再检查致命封号
                 restriction = self._check_account_restriction()
                 if restriction:
                     log("")
@@ -163,10 +173,20 @@ class InstagramScraper(ScraperBase):
                     if not self._check_daily_limit(log):
                         return results
 
-                    # 封号检测
+                    # 先检查可解的人机验证
+                    if self._check_security_challenge():
+                        self._handle_challenge(log, should_stop, f"@{username}")
+                        # 验证后继续下一个用户（当前 hashtag 页可能丢失，重新导航）
+                        try:
+                            self._search_hashtag(tag, log)
+                        except Exception:
+                            pass
+                        continue
+
+                    # 再检查致命封号
                     restriction = self._check_account_restriction()
                     if restriction:
-                        log(f"\n  ⚠ [{restriction}] — 采集自动暂停")
+                        log(f"\n  ⚠ [{restriction}] — 致命错误，采集自动暂停")
                         return results
 
                     # 会话冷却：每 N 个主页后休息
@@ -659,28 +679,154 @@ class InstagramScraper(ScraperBase):
         except Exception:
             return "页面不可访问"
 
-        # 强制登出
+        # 强制登出 → 致命
         if "/accounts/login/" in url and "log in" in body[:300]:
             return "强制登出 — 账号可能被限制"
 
-        # Action Blocked
-        blocked_keywords = [
-            "action blocked", "your account has been temporarily locked",
-            "we detected automated behavior", "try again later",
-            "this action was blocked", "please confirm your identity",
-            "suspicious login attempt", "we suspended your account",
-            "your account has been disabled", "confirm it's you",
-            "challenge_required",
+        # 致命封禁关键词
+        fatal_keywords = [
+            "your account has been disabled",
+            "we suspended your account",
+            "your account has been temporarily locked",
         ]
-        for kw in blocked_keywords:
+        for kw in fatal_keywords:
             if kw in body:
-                return f"检测到限制: {kw}"
-
-        # 要求手机验证
-        if "verify your phone" in body or "enter the code" in body:
-            return "需要手机验证"
+                return f"账号被封: {kw}"
 
         return None
+
+    def _check_security_challenge(self) -> bool:
+        """检测是否有可解的人机验证（非致命，用户可以手动完成）"""
+        try:
+            url = self.page.url.lower()
+            body = self.page.locator("body").inner_text(timeout=5000).lower()
+        except Exception:
+            return False
+
+        # 可解验证关键词
+        solvable_keywords = [
+            "action blocked",
+            "we detected automated behavior",
+            "try again later",
+            "this action was blocked",
+            "please confirm your identity",
+            "suspicious login attempt",
+            "confirm it's you",
+            "challenge_required",
+            "verify your phone",
+            "enter the code",
+            "enter confirmation code",
+            "we sent a code",
+            "check your email",
+            "security check",
+            "help us confirm",
+            "not a robot",
+            "captcha",
+        ]
+        for kw in solvable_keywords:
+            if kw in body:
+                return True
+
+        # reCAPTCHA 检测
+        try:
+            if self.page.locator("iframe[src*='recaptcha'], iframe[src*='google.com/recaptcha']").count() > 0:
+                return True
+            if self.page.locator("#recaptcha-anchor, .recaptcha-checkbox-border, .g-recaptcha").count() > 0:
+                return True
+        except Exception:
+            pass
+
+        # URL 特征
+        if "/challenge/" in url or "challenge_required" in url:
+            return True
+
+        return False
+
+    def _handle_challenge(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+        context_desc: str = "",
+    ):
+        """处理可解的人机验证：弹窗 → 等待用户 → 恢复无头"""
+
+        log("")
+        log("╔═══════════════════════════════════════════════╗")
+        log("║     检测到 Instagram 安全验证（人机验证）       ║")
+        log("║                                               ║")
+        log("║   即将弹出浏览器窗口，请手动完成验证              ║")
+        log("║   验证通过后，软件将自动继续采集...             ║")
+        log("╚═══════════════════════════════════════════════╝")
+        log("")
+
+        # 截图保存
+        self._save_debug_screenshot("instagram_challenge")
+
+        # 如果当前是无头模式，弹窗
+        if self.headless:
+            log(f"[验证] {context_desc} 触发验证，正在弹出浏览器窗口...")
+            current_url = self.page.url
+            self.relaunch_headful(goto_url=current_url)
+            log("[验证] 浏览器已弹出，请在窗口中完成验证")
+        else:
+            log(f"[验证] {context_desc} 触发验证，请手动完成验证")
+
+        # 等待用户完成验证
+        if not self._wait_for_manual_challenge_resolution(log, stop_check):
+            raise Exception("验证超时或被用户取消")
+
+        log("")
+        log("[恢复] 验证已通过，正在切回无头模式...")
+
+        current_url = self.page.url
+        self.relaunch_headless(goto_url=current_url)
+        log("[恢复] 已切回无头模式，继续采集...")
+        log("")
+
+    def _wait_for_manual_challenge_resolution(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+        timeout_sec: int = 300,
+    ) -> bool:
+        """等待用户手动完成验证"""
+
+        log(f"[等待] 最多等待 {timeout_sec} 秒，请在浏览器窗口中手动完成验证...")
+        start = time.time()
+        last_notify = 0
+
+        while time.time() - start < timeout_sec:
+            if stop_check():
+                log("[等待] 用户取消任务")
+                return False
+
+            time.sleep(3)
+
+            try:
+                still_challenged = self._check_security_challenge()
+            except Exception as e:
+                log(f"[等待] 浏览器状态异常（可能已关闭窗口）: {e}")
+                return False
+
+            if not still_challenged:
+                # 确认页面恢复正常
+                try:
+                    if self._is_logged_in() or self.page.locator("article, div[role='feed']").count() > 0:
+                        self.random_delay(2, 3)
+                        return True
+                except Exception:
+                    pass
+                self.random_delay(2, 3)
+                return True
+
+            elapsed = int(time.time() - start)
+            if elapsed - last_notify >= 15:
+                remaining = timeout_sec - elapsed
+                log(f"[等待] 仍在等待验证完成... 剩余 {remaining} 秒")
+                last_notify = elapsed
+
+        log("[超时] 验证等待超时")
+        return False
 
     def _warm_up_instagram(self, log: Callable[[str], None]):
         """采集前预热：自然浏览首页，建立真人行为画像"""
