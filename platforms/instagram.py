@@ -370,7 +370,10 @@ class InstagramScraper(ScraperBase):
             state = self.context.storage_state()
             state["_saved_at"] = time.time()
             self._state_file.parent.mkdir(parents=True, exist_ok=True)
-            self._state_file.write_text(json.dumps(state, indent=2, ensure_ascii=False))
+            self._state_file.write_text(
+                json.dumps(state, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
         except Exception as e:
             print(f"[存储] 保存登录态失败: {e}")
 
@@ -380,7 +383,7 @@ class InstagramScraper(ScraperBase):
             import json
             if not self._state_file.exists():
                 return False
-            state = json.loads(self._state_file.read_text())
+            state = json.loads(self._state_file.read_text(encoding="utf-8"))
             cookies = state.get("cookies", [])
             if not cookies:
                 return False

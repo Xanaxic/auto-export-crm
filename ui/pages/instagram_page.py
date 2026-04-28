@@ -160,7 +160,7 @@ class InstagramPage(QWidget):
 
         if state_file.exists():
             try:
-                state = json.loads(state_file.read_text())
+                state = json.loads(state_file.read_text(encoding="utf-8"))
                 saved_at = state.get("_saved_at", 0)
                 age_hours = (time.time() - saved_at) / 3600
                 cookies = state.get("cookies", [])
