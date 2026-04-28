@@ -1,10 +1,19 @@
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
-    QHeaderView, QMessageBox, QMenu
+    QHeaderView, QMessageBox, QMenu, QAbstractItemView
 )
 from PyQt6.QtCore import Qt
 from core.database import LeadManager
+
+# 状态映射：中文显示 <-> 英文存储
+STATUS_MAP = {
+    "新客户": "new",
+    "已联系": "contacted",
+    "已报价": "quoted",
+    "无效": "dead",
+}
+STATUS_DISPLAY = {v: k for k, v in STATUS_MAP.items()}
 
 
 class LeadsPage(QWidget):
@@ -21,7 +30,7 @@ class LeadsPage(QWidget):
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("状态筛选:"))
         self.status_filter = QComboBox()
-        self.status_filter.addItems(["全部", "new", "contacted", "quoted", "dead"])
+        self.status_filter.addItems(["全部"] + list(STATUS_MAP.keys()))
         self.status_filter.currentTextChanged.connect(self.load_data)
         filter_row.addWidget(self.status_filter)
 
@@ -65,6 +74,8 @@ class LeadsPage(QWidget):
         self.table.setColumnWidth(6, 80)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_context_menu)
         layout.addWidget(self.table)
@@ -80,6 +91,8 @@ class LeadsPage(QWidget):
 
         if status == "全部":
             status = None
+        else:
+            status = STATUS_MAP.get(status, status)
         if platform == "全部":
             platform = None
         if not keyword:
@@ -97,44 +110,69 @@ class LeadsPage(QWidget):
             self.table.setItem(i, 3, QTableWidgetItem(lead.get("contact", "")))
             self.table.setItem(i, 4, QTableWidgetItem(lead.get("country", "")))
             self.table.setItem(i, 5, QTableWidgetItem(lead.get("keyword", "")))
-            self.table.setItem(i, 6, QTableWidgetItem(lead.get("status", "")))
+            raw_status = lead.get("status", "")
+            display_status = STATUS_DISPLAY.get(raw_status, raw_status)
+            self.table.setItem(i, 6, QTableWidgetItem(display_status))
             self.table.setItem(i, 7, QTableWidgetItem(str(lead.get("created_at", ""))))
 
         self.stats_label.setText(f"共 {len(leads)} 条记录")
 
     def show_context_menu(self, position):
-        row = self.table.rowAt(position.y())
-        if row < 0:
-            return
+        # 获取当前选中的行（去重排序）
+        selected_rows = sorted(set(idx.row() for idx in self.table.selectedIndexes()))
+
+        # 如果没有预选中行，尝试用点击位置获取当前行
+        if not selected_rows:
+            row = self.table.rowAt(position.y())
+            if row < 0:
+                return
+            selected_rows = [row]
 
         menu = QMenu(self)
-        copy_action = menu.addAction("复制联系方式")
-        copy_msg_action = menu.addAction("复制私信消息")
-        menu.addSeparator()
-        status_menu = menu.addMenu("更新状态")
-        for s in ["new", "contacted", "quoted", "dead"]:
-            action = status_menu.addAction(s)
-            action.triggered.connect(lambda checked, st=s, r=row: self.update_status(r, st))
-        menu.addSeparator()
-        delete_action = menu.addAction("删除")
-        delete_action.setStyleSheet("color: #ef4444;")
+        single_row_actions = {}
+
+        # 单条操作只在仅选中一行时显示
+        if len(selected_rows) == 1:
+            row = selected_rows[0]
+            copy_action = menu.addAction("复制联系方式")
+            copy_msg_action = menu.addAction("复制私信消息")
+            menu.addSeparator()
+            status_menu = menu.addMenu("更新状态")
+            for cn, en in STATUS_MAP.items():
+                action = status_menu.addAction(cn)
+                action.triggered.connect(lambda checked, st=en, r=row: self.update_status(r, st))
+            menu.addSeparator()
+            delete_action = menu.addAction("🗑 删除")
+            single_row_actions = {
+                "copy": copy_action,
+                "copy_msg": copy_msg_action,
+                "delete": delete_action,
+            }
+
+        # 批量删除
+        batch_delete_action = menu.addAction(f"🗑 批量删除 ({len(selected_rows)} 条)")
 
         action = menu.exec(self.table.viewport().mapToGlobal(position))
-        if action == copy_action:
-            contact = self.table.item(row, 3).text()
+        if action == single_row_actions.get("copy"):
+            contact = self.table.item(selected_rows[0], 3).text()
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(contact)
-        elif action == copy_msg_action:
-            name = self.table.item(row, 1).text() or "朋友"
+        elif action == single_row_actions.get("copy_msg"):
+            name = self.table.item(selected_rows[0], 1).text() or "朋友"
             msg = f"Hi {name}, we are a professional car export company from China. Would you be interested in our catalog?"
             from PyQt6.QtWidgets import QApplication
             QApplication.clipboard().setText(msg)
-        elif action == delete_action:
-            self.delete_lead(row)
+        elif action == single_row_actions.get("delete"):
+            self.delete_lead(selected_rows[0])
+        elif action == batch_delete_action:
+            self.batch_delete_leads(selected_rows)
 
     def delete_lead(self, row):
-        lead_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
-        name = self.table.item(row, 1).text()
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        lead_id = int(item.data(Qt.ItemDataRole.UserRole))
+        name = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
         reply = QMessageBox.question(
             self,
             "确认删除",
@@ -147,8 +185,33 @@ class LeadsPage(QWidget):
             self.load_data()
             QMessageBox.information(self, "已删除", "客户已删除")
 
+    def batch_delete_leads(self, rows):
+        lead_ids = []
+        for row in rows:
+            item = self.table.item(row, 0)
+            if item:
+                lead_ids.append(int(item.data(Qt.ItemDataRole.UserRole)))
+        if not lead_ids:
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "确认批量删除",
+            f"确定要删除选中的 {len(lead_ids)} 个客户吗？\n此操作不可恢复。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            for lid in lead_ids:
+                LeadManager.delete(lid)
+            self.load_data()
+            QMessageBox.information(self, "已删除", f"已删除 {len(lead_ids)} 个客户")
+
     def update_status(self, row, status):
-        lead_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        lead_id = int(item.data(Qt.ItemDataRole.UserRole))
         LeadManager.update_status(lead_id, status)
         self.load_data()
 

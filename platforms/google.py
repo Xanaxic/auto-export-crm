@@ -58,6 +58,7 @@ class GoogleScraper(ScraperBase):
                 self._handle_challenge(query, log, should_stop, "首次搜索")
 
             page_idx = 1
+            visited_urls = set()  # 已访问 URL 去重，避免重复请求
             while len(results) < target_count:
                 if should_stop():
                     log("[停止] 用户取消任务")
@@ -82,16 +83,32 @@ class GoogleScraper(ScraperBase):
                     if len(results) >= target_count:
                         break
 
-                    # 去重（按 source_url）
-                    if any(r["source_url"] == item["source_url"] for r in results):
+                    # 去重：已在本次会话中处理过的 URL 直接跳过
+                    url = item["source_url"]
+                    if url in visited_urls:
+                        log(f"  跳过重复: {item['name'][:40]}")
                         continue
+                    visited_urls.add(url)
+
+                    # 访问实际页面提取联系方式（新标签页，不影响搜索页）
+                    log(f"  [访问] {item['name'][:35]}...")
+                    contacts = self._extract_from_page(item["source_url"])
+                    if contacts["email"]:
+                        item["contact"] = contacts["email"]
+                        log(f"    ✓ 邮箱: {contacts['email'][:50]}")
+                    elif contacts["phone"]:
+                        item["contact"] = contacts["phone"]
+                        log(f"    ✓ 电话: {contacts['phone'][:30]}")
+                    else:
+                        item["contact"] = item.get("contact", item["source_url"])
+                        log(f"    - 未找到联系方式，使用URL")
 
                     # 存入数据库
                     lead_id = LeadManager.add(
                         name=item["name"],
                         platform="Google",
                         source_url=item["source_url"],
-                        contact=item.get("contact", item["source_url"]),
+                        contact=item["contact"],
                         country=region or "",
                         keyword=keyword,
                         note=item.get("snippet", "")[:200],
@@ -104,8 +121,8 @@ class GoogleScraper(ScraperBase):
                     else:
                         log(f"  跳过重复: {item['name'][:40]}")
 
-                    # 每条结果之间更长的延迟
-                    self.random_delay(1.5, 4.0)
+                    # 页面访问 + 结果间隔延迟
+                    self.random_delay(2.0, 5.0)
 
                 if len(results) >= target_count:
                     break
@@ -254,7 +271,11 @@ class GoogleScraper(ScraperBase):
 
     def _check_security_challenge(self) -> bool:
         """检测是否触发了 Google 安全验证（验证码/人机检测）"""
-        url = self.page.url.lower()
+        # 保护：浏览器窗口可能被用户关闭
+        try:
+            url = self.page.url.lower()
+        except Exception:
+            return True  # 页面不可访问，保守认为仍在验证中
 
         # 明确的安全验证 URL 特征
         challenge_url_patterns = [
@@ -350,17 +371,26 @@ class GoogleScraper(ScraperBase):
             raise Exception("验证超时或被用户取消")
 
         _log("")
-        _log("[恢复] 验证已通过，继续采集...")
+        _log("[恢复] 验证已通过，正在切回无头模式...")
+
+        # 记录当前页面 URL（无头重启后需恢复）
+        need_research = "google.com/search?q=" not in self.page.url.lower()
+        current_url = self.page.url
+
+        # 关闭有界面窗口，切回无头模式
+        self.relaunch_headless(goto_url=current_url)
         _log("")
 
         # 验证后页面可能被重置到首页，需要重新搜索
-        if "google.com/search?q=" not in self.page.url.lower():
-            _log("")
+        if need_research:
             _log("[恢复] 页面已重置，重新执行搜索...")
-            _log("")
             search_ok = self._perform_search(query, log)
             if not search_ok or self._check_security_challenge():
                 raise Exception("重新搜索后仍触发验证")
+        else:
+            _log("[恢复] 已回到搜索结果页，继续采集...")
+
+        _log("")
 
     def _wait_for_manual_challenge_resolution(
         self,
@@ -386,7 +416,13 @@ class GoogleScraper(ScraperBase):
             time.sleep(3)
 
             # 检测验证是否已消失
-            if not self._check_security_challenge():
+            try:
+                still_challenged = self._check_security_challenge()
+            except Exception as e:
+                _log(f"[等待] 浏览器状态异常（可能已关闭窗口）: {e}")
+                return False
+
+            if not still_challenged:
                 # 额外确认页面已恢复正常
                 try:
                     url = self.page.url.lower()
@@ -531,21 +567,48 @@ class GoogleScraper(ScraperBase):
 
     @staticmethod
     def _extract_phone(text: str) -> str:
+        """提取电话号码（带假阳性过滤：排除年份、IP片段、短数字）"""
         if not text:
             return ""
-        pattern = r'\+?\d[\d\s\-\(\)\.]{7,20}'
-        match = re.search(pattern, text)
-        return match.group(0).strip() if match else ""
+        # 匹配候选：允许 +, 数字, 空格, -, (, ), .
+        pattern = r'\+?[\d][\d\s\-\(\)\.]{6,25}'
+        for match in re.finditer(pattern, text):
+            candidate = match.group(0).strip().rstrip('.')
+            digits_only = re.sub(r'\D', '', candidate)
+            # 至少7位数字才是有效电话
+            if len(digits_only) < 7:
+                continue
+            # 过滤年份范围: 2004-2026, 2019–2023
+            if re.match(r'^(?:19|20)\d{2}\s*[\-–]\s*(?:19|20)\d{2}$', candidate):
+                continue
+            # 过滤IP地址片段: 34.3.167.xxx
+            if re.match(r'^\d{1,3}\.\d{1,3}\.\d{1,3}', candidate) and candidate.count('.') >= 2:
+                continue
+            # 过滤纯数字年份: 只匹配 19xx/20xx 且无其他字符
+            if re.match(r'^(?:19|20)\d{2}$', candidate):
+                continue
+            return candidate
+        return ""
 
     def _extract_from_page(self, url: str) -> Dict:
+        """在新标签页中打开目标 URL 提取联系方式，不影响搜索页"""
         contacts = {"email": "", "phone": ""}
+        page = None
         try:
-            self.safe_goto(url, timeout=15000)
-            body = self.page.inner_text("body", timeout=10000)
+            page = self.context.new_page()
+            page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            self.random_delay(1, 2)
+            body = page.inner_text("body", timeout=10000)
             contacts["email"] = self._extract_email(body)
             contacts["phone"] = self._extract_phone(body)
         except Exception:
             pass
+        finally:
+            if page:
+                try:
+                    page.close()
+                except Exception:
+                    pass
         return contacts
 
     def _save_debug_screenshot(self, name: str):

@@ -62,7 +62,9 @@ QStackedWidget {
 QWidget#stat_card {
     background-color: rgba(255, 255, 255, 0.55);
     border: 1px solid rgba(255, 255, 255, 0.80);
-    border-radius: 16px;
+    border-radius: 24px;
+    min-width: 320px;
+    min-height: 160px;
 }
 
 /* ========== 按钮 ========== */
@@ -353,13 +355,13 @@ QLabel#subtitle_label {
 }
 
 QLabel#stat_number {
-    font-size: 36px;
+    font-size: 56px;
     font-weight: 700;
     color: #3b82f6;
 }
 
 QLabel#stat_label {
-    font-size: 14px;
+    font-size: 16px;
     color: #64748b;
     font-weight: 500;
 }

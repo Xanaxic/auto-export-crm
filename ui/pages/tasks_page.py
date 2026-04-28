@@ -1,7 +1,7 @@
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QTableWidget, QTableWidgetItem, QHeaderView, QPushButton,
-    QMessageBox, QMenu
+    QMessageBox, QMenu, QAbstractItemView
 )
 from PyQt6.QtCore import Qt
 from core.database import JobManager
@@ -38,6 +38,8 @@ class TasksPage(QWidget):
         self.table.setColumnWidth(0, 70)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_context_menu)
         layout.addWidget(self.table)
@@ -66,21 +68,38 @@ class TasksPage(QWidget):
         self.stats_label.setText(f"最近 {len(jobs)} 条任务")
 
     def show_context_menu(self, position):
-        row = self.table.rowAt(position.y())
-        if row < 0:
-            return
+        # 获取当前选中的行（去重排序）
+        selected_rows = sorted(set(idx.row() for idx in self.table.selectedIndexes()))
+
+        # 如果没有预选中行，尝试用点击位置获取当前行
+        if not selected_rows:
+            row = self.table.rowAt(position.y())
+            if row < 0:
+                return
+            selected_rows = [row]
 
         menu = QMenu(self)
-        delete_action = menu.addAction("删除")
-        delete_action.setStyleSheet("color: #ef4444;")
+        single_delete_action = None
+
+        # 单条删除只在仅选中一行时显示
+        if len(selected_rows) == 1:
+            single_delete_action = menu.addAction("🗑 删除")
+
+        # 批量删除
+        batch_delete_action = menu.addAction(f"🗑 批量删除 ({len(selected_rows)} 条)")
 
         action = menu.exec(self.table.viewport().mapToGlobal(position))
-        if action == delete_action:
-            self.delete_task(row)
+        if action == single_delete_action:
+            self.delete_task(selected_rows[0])
+        elif action == batch_delete_action:
+            self.batch_delete_tasks(selected_rows)
 
     def delete_task(self, row):
-        job_id = int(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
-        keyword = self.table.item(row, 1).text()
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        job_id = int(item.data(Qt.ItemDataRole.UserRole))
+        keyword = self.table.item(row, 1).text() if self.table.item(row, 1) else ""
         reply = QMessageBox.question(
             self,
             "确认删除",
@@ -92,6 +111,28 @@ class TasksPage(QWidget):
             JobManager.delete(job_id)
             self.load_data()
             QMessageBox.information(self, "已删除", "任务已删除")
+
+    def batch_delete_tasks(self, rows):
+        job_ids = []
+        for row in rows:
+            item = self.table.item(row, 0)
+            if item:
+                job_ids.append(int(item.data(Qt.ItemDataRole.UserRole)))
+        if not job_ids:
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "确认批量删除",
+            f"确定要删除选中的 {len(job_ids)} 个任务吗？\n此操作不可恢复。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            for jid in job_ids:
+                JobManager.delete(jid)
+            self.load_data()
+            QMessageBox.information(self, "已删除", f"已删除 {len(job_ids)} 个任务")
 
     def refresh(self):
         self.load_data()

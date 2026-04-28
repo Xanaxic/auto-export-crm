@@ -61,6 +61,7 @@ class ScrapePage(QWidget):
 
         # 统计卡片
         stats_layout = QHBoxLayout()
+        stats_layout.setSpacing(32)
         self.stat_numbers = []
         stats = [
             ("今日采集", "0", "#3b82f6"),
@@ -75,7 +76,9 @@ class ScrapePage(QWidget):
         # 刷新按钮
         self.refresh_stats_btn = QPushButton("刷新")
         self.refresh_stats_btn.setObjectName("primary_btn")
-        self.refresh_stats_btn.setMinimumWidth(80)
+        self.refresh_stats_btn.setMinimumWidth(120)
+        self.refresh_stats_btn.setMinimumHeight(60)
+        self.refresh_stats_btn.setStyleSheet("font-size: 18px; font-weight: 600;")
         self.refresh_stats_btn.clicked.connect(self.refresh_stats)
         stats_layout.addWidget(self.refresh_stats_btn)
         stats_layout.addStretch()
@@ -225,11 +228,13 @@ class ScrapePage(QWidget):
             "SELECT COUNT(*) as cnt FROM leads WHERE DATE(created_at) = ?",
             (today,),
         )
-        today_count = cursor.fetchone()["cnt"]
+        row = cursor.fetchone()
+        today_count = row["cnt"] if row else 0
         cursor.execute(
             "SELECT COUNT(*) as cnt FROM scrape_jobs WHERE status = 'running'"
         )
-        running_count = cursor.fetchone()["cnt"]
+        row = cursor.fetchone()
+        running_count = row["cnt"] if row else 0
         conn.close()
 
         values = [str(today_count), str(total), str(running_count)]
@@ -241,13 +246,16 @@ class ScrapePage(QWidget):
         card = QWidget()
         card.setObjectName("stat_card")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(20, 20, 20, 20)
-        card_layout.setSpacing(6)
+        card_layout.setContentsMargins(32, 32, 32, 32)
+        card_layout.setSpacing(12)
+        card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         num_lbl = QLabel(value)
         num_lbl.setObjectName("stat_number")
         num_lbl.setStyleSheet(f"color: {color};")
+        num_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         txt_lbl = QLabel(label)
         txt_lbl.setObjectName("stat_label")
+        txt_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(num_lbl)
         card_layout.addWidget(txt_lbl)
         return card, num_lbl

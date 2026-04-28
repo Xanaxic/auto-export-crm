@@ -267,6 +267,20 @@ class ScraperBase:
                 print(f"[切换] 恢复之前页面失败: {e}")
         print("[切换] 已弹出浏览器窗口，请手动完成验证")
 
+    def relaunch_headless(self, goto_url: str = ""):
+        """验证通过后，关闭有界面窗口，切回无头模式继续采集"""
+        print("[切换] 验证已通过，关闭浏览器窗口，切回无头模式...")
+        self.close()
+        self.headless = True
+        self.start()
+        if goto_url:
+            try:
+                self.page.goto(goto_url, wait_until="domcontentloaded", timeout=30000)
+                self.random_delay(2, 4)
+            except Exception as e:
+                print(f"[切换] 恢复页面失败: {e}")
+        print("[切换] 已切回无头模式，继续采集")
+
     def random_delay(self, min_sec: float = 2.0, max_sec: float = 5.0):
         """随机延迟，模拟人类行为"""
         time.sleep(random.uniform(min_sec, max_sec))
