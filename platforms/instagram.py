@@ -248,7 +248,9 @@ class InstagramScraper(ScraperBase):
         except Exception as e:
             log(f"[异常] {e}")
         finally:
+            log("[系统] 正在关闭浏览器...")
             self.close()
+            log("[系统] 浏览器已关闭")
 
         log(f"\n[完成] 共采集 {len(results)} 条记录")
         return results
@@ -424,7 +426,7 @@ class InstagramScraper(ScraperBase):
     # ── Hashtag 搜索 ──────────────────────────────────────
 
     def _search_hashtag(self, tag: str, log: Callable[[str], None]):
-        """导航到 hashtag 页面"""
+        """导航到 hashtag 页面，被重定向则抛异常"""
         clean_tag = tag.strip().lstrip("#")
         url = f"https://www.instagram.com/explore/tags/{clean_tag}/"
         try:
@@ -435,9 +437,9 @@ class InstagramScraper(ScraperBase):
             # 验证是否被静默重定向到登录/限制页
             current_url = self.page.url.lower()
             if "/accounts/login/" in current_url:
-                log(f"[警告] #{clean_tag} 被重定向到登录页")
-            elif "/challenge/" in current_url or "challenge_required" in current_url:
-                log(f"[警告] #{clean_tag} 触发验证挑战")
+                raise Exception(f"#{clean_tag} 被重定向到登录页（账号可能被限制）")
+            if "/challenge/" in current_url or "challenge_required" in current_url:
+                raise Exception(f"#{clean_tag} 触发验证挑战")
         except Exception as e:
             log(f"[错误] 访问 #{clean_tag} 失败: {e}")
             raise
