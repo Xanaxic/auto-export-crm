@@ -65,6 +65,8 @@ class InstagramScraper(ScraperBase):
         self._debug_dir.mkdir(parents=True, exist_ok=True)
         self._logged_in = False
         self._login_url = "https://www.instagram.com/"
+        # Instagram 专用登录态存储（独立于 Google 的浏览器 Profile）
+        self._state_file = Path(__file__).parent.parent / "data" / "instagram_state.json"
 
     # ── 公开入口 ──────────────────────────────────────────
 
@@ -242,6 +244,21 @@ class InstagramScraper(ScraperBase):
         if self._logged_in:
             return True
 
+        # 尝试恢复上次保存的登录态
+        if self._load_login_state():
+            log("[登录] 正在验证保存的登录态...")
+            try:
+                self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
+                self.random_delay(3, 5)
+                if self._is_logged_in():
+                    log("[登录] ✓ 登录态有效，已自动恢复")
+                    self._logged_in = True
+                    return True
+                else:
+                    log("[登录] 保存的登录态已过期，需要重新登录")
+            except Exception as e:
+                log(f"[登录] 验证登录态失败: {e}")
+
         log("[登录] 检查登录状态...")
         try:
             self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
@@ -250,10 +267,11 @@ class InstagramScraper(ScraperBase):
             log(f"[登录] 访问 Instagram 失败: {e}")
             return False
 
-        # 检测是否已登录：主页应包含 "Log in" 按钮或已显示 feed
+        # 检测是否已登录
         if self._is_logged_in():
             log("[登录] 已登录（复用持久化 Cookie）")
             self._logged_in = True
+            self._save_login_state()
             return True
 
         # 未登录 → 弹出窗口让用户手动登录
@@ -262,7 +280,7 @@ class InstagramScraper(ScraperBase):
         log("║     检测到 Instagram 未登录                     ║")
         log("║                                               ║")
         log("║   请在浏览器窗口中手动登录你的 Instagram 账号      ║")
-        log("║   登录成功后，Cookie 会自动保存，下次无需重复登录  ║")
+        log("║   登录成功后，登录态将自动保存，下次无需重复登录  ║")
         log("║   软件将在检测到登录成功后自动继续...             ║")
         log("╚═══════════════════════════════════════════════╝")
         log("")
@@ -327,8 +345,9 @@ class InstagramScraper(ScraperBase):
 
             try:
                 if self._is_logged_in():
-                    log("[登录] ✓ 登录成功！Cookie 已保存，下次自动登录")
+                    log("[登录] ✓ 登录成功！登录态已保存，下次自动登录")
                     self._logged_in = True
+                    self._save_login_state()
                     self.random_delay(2, 4)
                     return True
             except Exception as e:
@@ -343,6 +362,41 @@ class InstagramScraper(ScraperBase):
 
         log("[超时] 登录等待超时")
         return False
+
+    def _save_login_state(self):
+        """保存当前登录态（Cookies + LocalStorage）到文件"""
+        try:
+            import json
+            state = self.context.storage_state()
+            state["_saved_at"] = time.time()
+            self._state_file.parent.mkdir(parents=True, exist_ok=True)
+            self._state_file.write_text(json.dumps(state, indent=2, ensure_ascii=False))
+        except Exception as e:
+            print(f"[存储] 保存登录态失败: {e}")
+
+    def _load_login_state(self) -> bool:
+        """从文件恢复登录态，返回是否成功"""
+        try:
+            import json
+            if not self._state_file.exists():
+                return False
+            state = json.loads(self._state_file.read_text())
+            cookies = state.get("cookies", [])
+            if not cookies:
+                return False
+            self.context.add_cookies(cookies)
+            # 恢复 localStorage（如果有 origins 数据）
+            origins = state.get("origins", [])
+            for origin in origins:
+                try:
+                    # 需要先导航到对应域名才能设置 localStorage
+                    pass  # 在 _ensure_login 中 navigate 后再做
+                except Exception:
+                    pass
+            return True
+        except Exception as e:
+            print(f"[存储] 恢复登录态失败: {e}")
+            return False
 
     # ── Hashtag 搜索 ──────────────────────────────────────
 

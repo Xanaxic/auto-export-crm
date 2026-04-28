@@ -153,18 +153,36 @@ class InstagramPage(QWidget):
         self._refresh_leads()
 
     def _refresh_status(self):
-        """检查 Instagram 登录状态（通过检查 Profile 目录是否有 cookie）"""
+        """检查 Instagram 登录状态（通过 instagram_state.json）"""
         from pathlib import Path
-        profile_dir = Path(__file__).parent.parent.parent / "data" / "browser_profile"
-        cookie_file = profile_dir / "Default" / "Cookies"
-        login_file = profile_dir / "Default" / "Login Data"
+        import json, time
+        state_file = Path(__file__).parent.parent.parent / "data" / "instagram_state.json"
 
-        if cookie_file.exists() or login_file.exists():
-            self.status_indicator.setText("● 已登录（Cookie 有效）")
-            self.status_indicator.setStyleSheet("font-size: 16px; font-weight: 600; color: #22c55e;")
-        else:
-            self.status_indicator.setText("● 未登录")
-            self.status_indicator.setStyleSheet("font-size: 16px; font-weight: 600; color: #f59e0b;")
+        if state_file.exists():
+            try:
+                state = json.loads(state_file.read_text())
+                saved_at = state.get("_saved_at", 0)
+                age_hours = (time.time() - saved_at) / 3600
+                cookies = state.get("cookies", [])
+                if cookies:
+                    if age_hours < 72:
+                        self.status_indicator.setText(f"● 已登录（{age_hours:.0f}小时前）")
+                        self.status_indicator.setStyleSheet(
+                            "font-size: 16px; font-weight: 600; color: #22c55e;"
+                        )
+                    else:
+                        self.status_indicator.setText(f"● 登录态可能已过期（{age_hours:.0f}小时前）")
+                        self.status_indicator.setStyleSheet(
+                            "font-size: 16px; font-weight: 600; color: #f59e0b;"
+                        )
+                    return
+            except Exception:
+                pass
+
+        self.status_indicator.setText("● 未登录（首次使用需手动登录）")
+        self.status_indicator.setStyleSheet(
+            "font-size: 16px; font-weight: 600; color: #f59e0b;"
+        )
 
     def _refresh_stats(self):
         """刷新今日统计"""
