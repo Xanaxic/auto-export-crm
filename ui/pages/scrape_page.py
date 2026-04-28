@@ -7,6 +7,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from core.database import JobManager, LeadManager
 from platforms.google import GoogleScraper
 from platforms.instagram import InstagramScraper
+from ui.pages.instagram_page import InstagramPage
 
 
 class ScrapeWorker(QThread):
@@ -195,6 +196,9 @@ class ScrapePage(QWidget):
             QMessageBox.warning(self, "提示", "请输入关键词")
             return
 
+        # 记录当前平台，供日志转发使用
+        self._current_platform = platform
+
         # 创建任务记录
         self._current_job_id = JobManager.create(keyword, platform, count)
 
@@ -219,6 +223,9 @@ class ScrapePage(QWidget):
         self.log_area.append(msg)
         scrollbar = self.log_area.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
+        # 如果是 Instagram 采集，转发到 Instagram 监控页面
+        if hasattr(self, '_current_platform') and self._current_platform == "Instagram":
+            InstagramPage.emit_log(msg)
 
     def update_progress(self, current, total):
         pct = int(current / total * 100) if total > 0 else 0

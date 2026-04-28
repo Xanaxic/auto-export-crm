@@ -12,6 +12,7 @@ from ui.pages.scrape_page import ScrapePage
 from ui.pages.leads_page import LeadsPage
 from ui.pages.tasks_page import TasksPage
 from ui.pages.settings_page import SettingsPage
+from ui.pages.instagram_page import InstagramPage
 from core.database import init_database
 
 
@@ -42,6 +43,7 @@ class MainWindow(QMainWindow):
             ("获客采集", "scrape"),
             ("客户池", "leads"),
             ("任务记录", "tasks"),
+            ("Instagram", "instagram"),
             ("系统设置", "settings"),
         ]
 
@@ -79,12 +81,16 @@ class MainWindow(QMainWindow):
         self.scrape_page = ScrapePage()
         self.leads_page = LeadsPage()
         self.tasks_page = TasksPage()
+        self.instagram_page = InstagramPage(
+            switch_to_scrape_callback=lambda: self._switch_to_scrape_with_instagram()
+        )
         self.settings_page = SettingsPage()
 
-        self.stack.addWidget(self.scrape_page)   # 0
-        self.stack.addWidget(self.leads_page)    # 1
-        self.stack.addWidget(self.tasks_page)    # 2
-        self.stack.addWidget(self.settings_page) # 3
+        self.stack.addWidget(self.scrape_page)    # 0
+        self.stack.addWidget(self.leads_page)     # 1
+        self.stack.addWidget(self.tasks_page)     # 2
+        self.stack.addWidget(self.instagram_page) # 3
+        self.stack.addWidget(self.settings_page)  # 4
 
         right_layout.addWidget(self.stack, stretch=1)
 
@@ -105,7 +111,8 @@ class MainWindow(QMainWindow):
             0: ("获客采集", self.scrape_page),
             1: ("客户池", self.leads_page),
             2: ("任务记录", self.tasks_page),
-            3: ("系统设置", self.settings_page),
+            3: ("Instagram", self.instagram_page),
+            4: ("系统设置", self.settings_page),
         }
         if index in nav_map:
             title, page = nav_map[index]
@@ -114,6 +121,12 @@ class MainWindow(QMainWindow):
             # 刷新页面数据
             if hasattr(page, 'refresh'):
                 page.refresh()
+
+    def _switch_to_scrape_with_instagram(self):
+        """从 Instagram 页面跳转到获客采集，并自动选择 Instagram 平台"""
+        self.nav_list.setCurrentRow(0)
+        self.scrape_page.platform_combo.setCurrentText("Instagram")
+        self.scrape_page.keyword_input.setFocus()
 
 
 def run():
