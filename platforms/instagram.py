@@ -4,10 +4,38 @@ Instagram 采集引擎 — 通过 hashtag 搜索 + 个人主页提取联系方�
 import re
 import random
 import time
+import yaml
 from pathlib import Path
+from datetime import date
 from typing import List, Dict, Callable, Optional
 from core.scraper import ScraperBase
-from core.database import LeadManager
+from core.database import LeadManager, get_connection
+
+# Instagram 配置文件
+INSTAGRAM_CONFIG = {
+    "daily_limit": 20,
+    "cooldown_interval": 5,
+    "cooldown_seconds": 45,
+    "warmup_seconds": 30,
+}
+
+
+def _load_instagram_config():
+    """从 settings.yaml 加载 Instagram 安全配置"""
+    config_path = Path(__file__).parent.parent / "config" / "settings.yaml"
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        ig_cfg = cfg.get("instagram", {})
+        INSTAGRAM_CONFIG["daily_limit"] = ig_cfg.get("daily_limit", 20)
+        INSTAGRAM_CONFIG["cooldown_interval"] = ig_cfg.get("cooldown_interval", 5)
+        INSTAGRAM_CONFIG["cooldown_seconds"] = ig_cfg.get("cooldown_seconds", 45)
+        INSTAGRAM_CONFIG["warmup_seconds"] = ig_cfg.get("warmup_seconds", 30)
+    except Exception:
+        pass  # 配置文件不存在或格式错误，使用默认值
+
+
+_load_instagram_config()
 
 
 # 汽车出口相关 hashtag
@@ -75,17 +103,37 @@ class InstagramScraper(ScraperBase):
         self.start()
 
         try:
+            # 0. 检查每日上限
+            if not self._check_daily_limit(log):
+                return results
+
             # 1. 确保登录
             if not self._ensure_login(log, should_stop):
                 log("[停止] 登录失败或取消")
                 return results
 
-            # 2. 遍历 hashtag
+            # 2. 账号预热（自然浏览建立真人画像）
+            self._warm_up_instagram(log)
+
+            # 3. 遍历 hashtag
             visited_usernames = set()
+            profile_count_since_cooldown = 0
+
             for tag in tags:
                 if should_stop():
                     break
                 if len(results) >= target_count:
+                    break
+
+                # 每次进入新 hashtag 前检测账号状态
+                restriction = self._check_account_restriction()
+                if restriction:
+                    log("")
+                    log("╔═══════════════════════════════════════════════╗")
+                    log(f"║     ⚠ 账号异常: {restriction}")
+                    log("║     采集已自动暂停，请检查浏览器窗口           ║")
+                    log("╚═══════════════════════════════════════════════╝")
+                    log("")
                     break
 
                 log(f"\n[Hashtag] #{tag}")
@@ -95,12 +143,12 @@ class InstagramScraper(ScraperBase):
                     log(f"[跳过] 访问 #{tag} 失败: {e}")
                     continue
 
-                # 3. 滚动加载帖子
+                # 4. 滚动加载帖子
                 profiles = self._scroll_and_collect_profiles(
                     tag, log, should_stop, max_scrolls=10
                 )
 
-                # 4. 访问个人主页提取联系方式
+                # 5. 访问个人主页提取联系方式
                 for username in profiles:
                     if should_stop():
                         break
@@ -108,6 +156,23 @@ class InstagramScraper(ScraperBase):
                         break
                     if username in visited_usernames:
                         continue
+
+                    # 每日上限实时检查
+                    if not self._check_daily_limit(log):
+                        return results
+
+                    # 封号检测
+                    restriction = self._check_account_restriction()
+                    if restriction:
+                        log(f"\n  ⚠ [{restriction}] — 采集自动暂停")
+                        return results
+
+                    # 会话冷却：每 N 个主页后休息
+                    if profile_count_since_cooldown > 0 and profile_count_since_cooldown % INSTAGRAM_CONFIG["cooldown_interval"] == 0:
+                        log("")
+                        self._natural_browse(log, INSTAGRAM_CONFIG["cooldown_seconds"])
+                        log("")
+
                     visited_usernames.add(username)
 
                     log(f"  [主页] @{username}")
@@ -153,6 +218,7 @@ class InstagramScraper(ScraperBase):
 
                     # 个人主页间长延迟
                     self.random_delay(5, 12)
+                    profile_count_since_cooldown += 1
 
                 # hashtag 间长延迟
                 self.random_delay(8, 15)
@@ -491,6 +557,131 @@ class InstagramScraper(ScraperBase):
         # 清理：去掉换行、多余空格，但要保留 @ 符号
         cleaned = bio.replace("\n", " ").replace("\r", " ")
         return self._extract_email(cleaned)
+
+    # ── 账号安全 ──────────────────────────────────────────
+
+    @staticmethod
+    def _get_today_instagram_count() -> int:
+        """查询今日已采集的 Instagram 客户数"""
+        try:
+            conn = get_connection()
+            cursor = conn.cursor()
+            today_str = date.today().isoformat()
+            cursor.execute(
+                "SELECT COUNT(*) as cnt FROM leads WHERE platform='Instagram' AND DATE(created_at)=?",
+                (today_str,),
+            )
+            row = cursor.fetchone()
+            conn.close()
+            return row["cnt"] if row else 0
+        except Exception:
+            return 0
+
+    def _check_daily_limit(self, log: Callable[[str], None]) -> bool:
+        """检查当日采集上限，超限返回 False"""
+        limit = INSTAGRAM_CONFIG["daily_limit"]
+        if limit <= 0:
+            return True  # 0 表示不限制
+        today_count = self._get_today_instagram_count()
+        if today_count >= limit:
+            log("")
+            log("╔═══════════════════════════════════════════════╗")
+            log("║     ⚠ 当日 Instagram 采集已达上限              ║")
+            log(f"║     今日已采集: {today_count} / 上限: {limit}                ║")
+            log("║     请明天再试，或修改 config/settings.yaml     ║")
+            log("╚═══════════════════════════════════════════════╝")
+            log("")
+            return False
+        return True
+
+    def _check_account_restriction(self) -> Optional[str]:
+        """检测账号是否被限制/封禁。返回 None=正常，否则返回限制类型"""
+        try:
+            url = self.page.url.lower()
+            body = self.page.locator("body").inner_text(timeout=5000).lower()
+        except Exception:
+            return "页面不可访问"
+
+        # 强制登出
+        if "/accounts/login/" in url and "log in" in body[:300]:
+            return "强制登出 — 账号可能被限制"
+
+        # Action Blocked
+        blocked_keywords = [
+            "action blocked", "your account has been temporarily locked",
+            "we detected automated behavior", "try again later",
+            "this action was blocked", "please confirm your identity",
+            "suspicious login attempt", "we suspended your account",
+            "your account has been disabled", "confirm it's you",
+            "challenge_required",
+        ]
+        for kw in blocked_keywords:
+            if kw in body:
+                return f"检测到限制: {kw}"
+
+        # 要求手机验证
+        if "verify your phone" in body or "enter the code" in body:
+            return "需要手机验证"
+
+        return None
+
+    def _warm_up_instagram(self, log: Callable[[str], None]):
+        """采集前预热：自然浏览首页，建立真人行为画像"""
+        warmup = INSTAGRAM_CONFIG["warmup_seconds"]
+        if warmup <= 0:
+            return
+
+        log(f"[安全] 账号预热 {warmup} 秒（模拟真人浏览）...")
+        try:
+            # 回到首页
+            self.page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=30000)
+            self.random_delay(3, 6)
+            self._dismiss_popups()
+
+            elapsed = 0
+            while elapsed < warmup:
+                # 随机滚动
+                scroll_distance = random.randint(200, 600)
+                self.page.evaluate(f"window.scrollBy(0, {scroll_distance})")
+                self.random_delay(2, 5)
+
+                # 偶尔暂停看内容（模拟阅读）
+                if random.random() < 0.3:
+                    self.random_delay(3, 8)
+
+                # 偶尔回到顶部（模拟重新浏览）
+                if random.random() < 0.1:
+                    self.page.evaluate("window.scrollTo(0, 0)")
+                    self.random_delay(2, 4)
+
+                elapsed += random.randint(4, 8)
+
+            log("[安全] 预热完成 ✓")
+            self.random_delay(2, 4)
+        except Exception as e:
+            log(f"[安全] 预热失败（可忽略）: {e}")
+
+    def _natural_browse(self, log: Callable[[str], None], seconds: int = 30):
+        """自然浏览行为：回到首页随便看看，降低机械化特征"""
+        if seconds <= 0:
+            return
+        log(f"[安全] 自然浏览 {seconds} 秒（降低检测风险）...")
+        try:
+            self.page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=30000)
+            self.random_delay(2, 5)
+            self._dismiss_popups()
+
+            # 随机浏览
+            end_time = time.time() + seconds
+            while time.time() < end_time:
+                scroll_amount = random.randint(150, 500)
+                self.page.evaluate(f"window.scrollBy(0, {scroll_amount})")
+                self.random_delay(1.5, 4)
+                if random.random() < 0.15:
+                    self.page.evaluate("window.scrollTo(0, 0)")
+                    self.random_delay(2, 3)
+        except Exception as e:
+            log(f"[安全] 自然浏览失败（可忽略）: {e}")
 
     # ── 弹窗处理 ──────────────────────────────────────────
 

@@ -14,3 +14,12 @@ messenger:
   daily_limit: 50
   interval_min: 30
   interval_max: 120
+instagram:
+  # 每日最多采集客户数（0=不限制）
+  daily_limit: 20
+  # 每采集N个主页后强制冷却
+  cooldown_interval: 5
+  # 冷却时长（秒），期间浏览首页模拟真人
+  cooldown_seconds: 45
+  # 预热：采集前先自然浏览首页（秒）
+  warmup_seconds: 30
