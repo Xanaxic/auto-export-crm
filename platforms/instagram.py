@@ -430,8 +430,14 @@ class InstagramScraper(ScraperBase):
         try:
             self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
             self.random_delay(4, 8)
-            # 处理可能的弹窗
             self._dismiss_popups()
+
+            # 验证是否被静默重定向到登录/限制页
+            current_url = self.page.url.lower()
+            if "/accounts/login/" in current_url:
+                log(f"[警告] #{clean_tag} 被重定向到登录页")
+            elif "/challenge/" in current_url or "challenge_required" in current_url:
+                log(f"[警告] #{clean_tag} 触发验证挑战")
         except Exception as e:
             log(f"[错误] 访问 #{clean_tag} 失败: {e}")
             raise
@@ -452,22 +458,49 @@ class InstagramScraper(ScraperBase):
                 break
 
             # 解析当前可见帖子的作者
-            new_users = self._parse_post_authors()
+            try:
+                new_users = self._parse_post_authors()
+            except Exception as e:
+                log(f"  [警告] 解析帖子作者失败（页面可能已关闭）: {e}")
+                break
+
             for u in new_users:
                 if u not in usernames:
                     usernames.append(u)
 
             if scroll_count == 0:
                 log(f"  首屏发现 {len(new_users)} 个用户")
+                # 首屏 0 个用户时额外验证：检查页面是否被重定向
+                if len(new_users) == 0:
+                    try:
+                        current_url = self.page.url.lower()
+                        if "/accounts/login/" in current_url:
+                            log("  [警告] 页面被重定向到登录页")
+                            break
+                        if "/challenge/" in current_url:
+                            log("  [警告] 页面触发验证挑战")
+                            break
+                    except Exception:
+                        break
+
             scroll_count += 1
 
-            # 滚动
-            self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.8)")
+            # 滚动（加保护，防止 page 已关闭导致崩溃）
+            try:
+                self.page.evaluate("window.scrollBy(0, window.innerHeight * 0.8)")
+            except Exception as e:
+                log(f"  [警告] 页面滚动失败（页面可能已关闭）: {e}")
+                break
+
             self.random_delay(2, 5)
 
             # 检测是否触底或被限制
-            if self._is_instagram_rate_limited():
-                log("  [警告] 可能触发了 Instagram 速率限制")
+            try:
+                if self._is_instagram_rate_limited():
+                    log("  [警告] 可能触发了 Instagram 速率限制")
+                    break
+            except Exception:
+                log("  [警告] 页面状态异常，停止滚动")
                 break
 
             if scroll_count % 3 == 0:

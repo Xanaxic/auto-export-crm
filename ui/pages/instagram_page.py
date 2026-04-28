@@ -4,12 +4,13 @@ Instagram 监控面板 — 账号状态、今日统计、实时日志
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QGroupBox, QTextEdit, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFrame
+    QHeaderView, QFrame, QMessageBox
 )
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont
 from core.database import LeadManager, get_connection
 from datetime import date
+from pathlib import Path
 
 
 class InstagramPage(QWidget):
@@ -27,9 +28,10 @@ class InstagramPage(QWidget):
         if cls._log_handler:
             cls._log_handler(msg)
 
-    def __init__(self, switch_to_scrape_callback=None):
+    def __init__(self, switch_to_scrape_callback=None, check_scraper_running=None):
         super().__init__()
         self._switch_to_scrape = switch_to_scrape_callback
+        self._check_scraper_running = check_scraper_running
         self.setup_ui()
         # 注册为全局日志接收者
         InstagramPage.set_log_handler(self.append_log)
@@ -56,6 +58,26 @@ class InstagramPage(QWidget):
         self.login_btn.setMinimumWidth(140)
         self.login_btn.clicked.connect(self.refresh)
         status_layout.addWidget(self.login_btn)
+
+        self.logout_btn = QPushButton("退出登录")
+        self.logout_btn.setMinimumWidth(120)
+        self.logout_btn.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(239,68,68,0.15);
+                border: 1px solid rgba(239,68,68,0.40);
+                border-radius: 10px;
+                padding: 10px 18px;
+                font-size: 15px;
+                font-weight: 600;
+                color: #ef4444;
+            }
+            QPushButton:hover {
+                background-color: rgba(239,68,68,0.25);
+                border-color: rgba(239,68,68,0.60);
+            }
+        """)
+        self.logout_btn.clicked.connect(self._on_logout)
+        status_layout.addWidget(self.logout_btn)
 
         status_layout.addStretch()
 
@@ -252,6 +274,73 @@ class InstagramPage(QWidget):
         """跳转到获客采集页面并预选 Instagram"""
         if self._switch_to_scrape:
             self._switch_to_scrape()
+
+    def _on_logout(self):
+        """退出 Instagram 登录：删除状态文件和 Instagram Cookie"""
+
+        # 0. 检查是否有正在运行的采集任务
+        if self._check_scraper_running and self._check_scraper_running():
+            QMessageBox.warning(
+                self,
+                "无法退出登录",
+                "当前有采集任务正在运行，请先停止采集后再退出登录。"
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "确认退出登录",
+            "退出登录将删除 Instagram 登录态。\n\n"
+            "下次使用 Instagram 采集时需要重新手动登录。\n\n"
+            "确定要退出登录吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        import sqlite3
+
+        project_root = Path(__file__).parent.parent.parent
+
+        # 1. 删除 instagram_state.json
+        state_file = project_root / "data" / "instagram_state.json"
+        state_deleted = False
+        if state_file.exists():
+            try:
+                state_file.unlink()
+                state_deleted = True
+            except Exception as e:
+                QMessageBox.warning(self, "退出登录", f"删除登录状态文件失败:\n{e}")
+
+        # 2. 精准清除 Instagram Cookie（不碰 Google 的养号数据）
+        cookies_db = project_root / "data" / "browser_profile" / "Default" / "Cookies"
+        cookies_cleared = False
+        if cookies_db.exists():
+            try:
+                conn = sqlite3.connect(str(cookies_db))
+                cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM cookies WHERE host_key LIKE '%instagram.com'"
+                )
+                deleted = cursor.rowcount
+                conn.commit()
+                conn.close()
+                cookies_cleared = True
+            except Exception as e:
+                # Cookie DB 可能被浏览器锁定（正在采集时）
+                pass
+
+        # 3. 刷新状态显示
+        self._refresh_status()
+
+        # 4. 反馈结果
+        if state_deleted and cookies_cleared:
+            self.append_log("[系统] ✓ 已退出 Instagram 登录，Cookie 已清除")
+        elif state_deleted:
+            self.append_log("[系统] ✓ 已退出 Instagram 登录（Cookie 清除失败，但登录态文件已删除）")
+        else:
+            self.append_log("[系统] ⚠ 退出登录失败")
 
     # ── 工具 ──
 

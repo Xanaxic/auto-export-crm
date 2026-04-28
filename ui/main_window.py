@@ -82,7 +82,12 @@ class MainWindow(QMainWindow):
         self.leads_page = LeadsPage()
         self.tasks_page = TasksPage()
         self.instagram_page = InstagramPage(
-            switch_to_scrape_callback=lambda: self._switch_to_scrape_with_instagram()
+            switch_to_scrape_callback=lambda: self._switch_to_scrape_with_instagram(),
+            check_scraper_running=lambda: (
+                hasattr(self.scrape_page, 'worker')
+                and self.scrape_page.worker is not None
+                and self.scrape_page.worker._is_running
+            ),
         )
         self.settings_page = SettingsPage()
 
