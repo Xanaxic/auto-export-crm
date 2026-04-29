@@ -55,6 +55,11 @@ DEFAULT_HASHTAGS = [
 ]
 
 
+class LoginRequiredError(Exception):
+    """登录态失效，需要重新登录"""
+    pass
+
+
 class InstagramScraper(ScraperBase):
     """Instagram 采集器（hashtag 搜索 + 个人主页提取）"""
 
@@ -114,10 +119,7 @@ class InstagramScraper(ScraperBase):
                 log("[停止] 登录失败或取消")
                 return results
 
-            # 2. 账号预热（自然浏览建立真人画像）
-            self._warm_up_instagram(log)
-
-            # 3. 遍历 hashtag
+            # 2. 遍历 hashtag（CDP 模式无需预热，真实浏览器指纹已是最佳防御）
             visited_usernames = set()
             profile_count_since_cooldown = 0
 
@@ -131,9 +133,12 @@ class InstagramScraper(ScraperBase):
                 # 先检查可解的人机验证
                 if self._check_security_challenge():
                     self._handle_challenge(log, should_stop, f"#{tag}")
-                    # 验证后需要重新导航到 hashtag
                     try:
-                        self._search_hashtag(tag, log, should_stop)
+                        self._search_hashtag(tag, log)
+                    except LoginRequiredError:
+                        if self._handle_login_required(log, should_stop):
+                            continue  # 重试当前 hashtag
+                        break  # 登录失败，停止
                     except Exception:
                         continue
 
@@ -150,7 +155,19 @@ class InstagramScraper(ScraperBase):
 
                 log(f"\n[Hashtag] #{tag}")
                 try:
-                    self._search_hashtag(tag, log, should_stop)
+                    self._search_hashtag(tag, log)
+                except LoginRequiredError:
+                    log(f"[登录] #{tag} 需要登录，正在重新登录...")
+                    if self._handle_login_required(log, should_stop):
+                        # 重试同一个 hashtag
+                        try:
+                            self._search_hashtag(tag, log)
+                        except Exception as e:
+                            log(f"[跳过] 访问 #{tag} 失败: {e}")
+                            continue
+                    else:
+                        log("[停止] 登录失败或取消")
+                        break
                 except Exception as e:
                     log(f"[跳过] 访问 #{tag} 失败: {e}")
                     continue
@@ -178,7 +195,7 @@ class InstagramScraper(ScraperBase):
                         self._handle_challenge(log, should_stop, f"@{username}")
                         # 验证后继续下一个用户（当前 hashtag 页可能丢失，重新导航）
                         try:
-                            self._search_hashtag(tag, log, should_stop)
+                            self._search_hashtag(tag, log)
                         except Exception:
                             pass
                         continue
@@ -256,6 +273,22 @@ class InstagramScraper(ScraperBase):
         return results
 
     # ── 登录 ──────────────────────────────────────────────
+
+    def _handle_login_required(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+    ) -> bool:
+        """统一处理登录失效：删除旧Cookie → 重新登录"""
+        log("[登录] 清除过期 Cookie...")
+        if self._state_file.exists():
+            try:
+                self._state_file.unlink()
+                log("[登录] 已删除过期 Cookie")
+            except Exception:
+                pass
+        self._logged_in = False
+        return self._ensure_login(log, stop_check)
 
     def _ensure_login(
         self,
@@ -481,70 +514,22 @@ class InstagramScraper(ScraperBase):
 
     # ── Hashtag 搜索 ──────────────────────────────────────
 
-    def _search_hashtag(self, tag: str, log: Callable[[str], None],
-                        stop_check: Callable[[], bool] = None):
-        """导航到 hashtag 页面，被重定向到登录页时清除旧Cookie再重新登录"""
+    def _search_hashtag(self, tag: str, log: Callable[[str], None]):
+        """导航到 hashtag 页面，登录失效时抛 LoginRequiredError"""
         clean_tag = tag.strip().lstrip("#")
         url = f"https://www.instagram.com/explore/tags/{clean_tag}/"
 
-        max_retries = 2
-        for attempt in range(max_retries):
-            try:
-                self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                self.random_delay(4, 8)
-                self._dismiss_popups()
+        self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        self.random_delay(4, 8)
+        self._dismiss_popups()
 
-                current_url = self.page.url.lower()
+        current_url = self.page.url.lower()
 
-                # 检测重定向到登录页 → Cookie 失效，删除后重新登录
-                if "/accounts/login/" in current_url:
-                    if attempt == 0 and stop_check:
-                        log(f"[登录] #{clean_tag} Cookie 失效，清除旧登录态...")
-                        # 删除旧 Cookie 文件，强制弹出登录窗口
-                        if self._state_file.exists():
-                            try:
-                                self._state_file.unlink()
-                                log("[登录] 已删除过期 Cookie")
-                            except Exception:
-                                pass
-                        self._logged_in = False
-                        log("[登录] 请在弹出的浏览器窗口中登录 Instagram...")
-                        if self._ensure_login(log, stop_check):
-                            log("[登录] ✓ 登录成功，继续采集")
-                            continue  # 重试
-                        else:
-                            log("[登录] ✗ 登录失败或取消")
-                    raise Exception(f"#{clean_tag} 登录态已失效，请重新登录")
+        if "/accounts/login/" in current_url:
+            raise LoginRequiredError(f"#{clean_tag} 需要登录")
 
-                if "/challenge/" in current_url or "challenge_required" in current_url:
-                    # 安全验证页面 — 等用户完成，不刷新
-                    if attempt == 0 and stop_check:
-                        log(f"[验证] #{clean_tag} 触发安全验证，等待完成...")
-                        log("[验证] 请在弹出的浏览器窗口中完成验证")
-                        for _ in range(40):
-                            if stop_check():
-                                raise Exception("用户取消")
-                            time.sleep(3)
-                            try:
-                                new_url = self.page.url.lower()
-                                if "/challenge/" not in new_url:
-                                    log("[验证] ✓ 验证已通过，重试...")
-                                    break
-                            except Exception:
-                                pass
-                        else:
-                            raise Exception(f"#{clean_tag} 验证超时")
-                        continue  # 重试 hashtag 导航
-                    raise Exception(f"#{clean_tag} 触发验证挑战")
-
-                return  # 成功
-
-            except Exception as e:
-                err_msg = str(e)
-                if ("登录态已失效" in err_msg or "已被关闭" in err_msg) and attempt < max_retries - 1:
-                    continue
-                log(f"[错误] 访问 #{clean_tag} 失败: {e}")
-                raise
+        if "/challenge/" in current_url or "challenge_required" in current_url:
+            raise LoginRequiredError(f"#{clean_tag} 触发安全验证")
 
     def _scroll_and_collect_profiles(
         self,
