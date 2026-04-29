@@ -289,10 +289,31 @@ class InstagramScraper(ScraperBase):
                 log(f"[登录] 验证登录态失败: {e}")
 
         # 导航到 Instagram（如果还没在登录页）
+        # ⚠ /challenge/ 页面是安全验证，不能 navigate 走
         log("[登录] 检查登录状态...")
         try:
             current_url = self.page.url.lower()
-            if "instagram.com" not in current_url or "/challenge/" in current_url:
+
+            if "/challenge/" in current_url:
+                # 用户在安全验证页面（识图/CAPTCHA），等待完成
+                log("[登录] 检测到安全验证页面，请完成验证...")
+                log("[登录] 验证完成前不会刷新页面，请放心操作")
+                # 等待验证通过（最多 120 秒）
+                for _ in range(40):
+                    if stop_check():
+                        return False
+                    time.sleep(3)
+                    try:
+                        new_url = self.page.url.lower()
+                        if "/challenge/" not in new_url and "instagram.com" in new_url:
+                            log("[登录] ✓ 验证已通过")
+                            break
+                    except Exception:
+                        pass
+                else:
+                    log("[登录] 验证超时，请重试")
+                    return False
+            elif "instagram.com" not in current_url:
                 self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
             else:
                 self.page.reload(wait_until="domcontentloaded", timeout=15000)
@@ -392,6 +413,15 @@ class InstagramScraper(ScraperBase):
             time.sleep(3)
 
             try:
+                # 如果当前在安全验证页，不检测登录，等用户完成
+                current_url = self.page.url.lower()
+                if "/challenge/" in current_url:
+                    elapsed = int(time.time() - start)
+                    if elapsed - last_notify >= 15:
+                        log("[等待] 检测到安全验证，请完成验证后继续...")
+                        last_notify = elapsed
+                    continue
+
                 if self._is_truly_logged_in():
                     log("[登录] ✓ 登录成功！登录态已保存，下次自动登录")
                     self._logged_in = True
@@ -487,6 +517,24 @@ class InstagramScraper(ScraperBase):
                     raise Exception(f"#{clean_tag} 登录态已失效，请重新登录")
 
                 if "/challenge/" in current_url or "challenge_required" in current_url:
+                    # 安全验证页面 — 等用户完成，不刷新
+                    if attempt == 0 and stop_check:
+                        log(f"[验证] #{clean_tag} 触发安全验证，等待完成...")
+                        log("[验证] 请在弹出的浏览器窗口中完成验证")
+                        for _ in range(40):
+                            if stop_check():
+                                raise Exception("用户取消")
+                            time.sleep(3)
+                            try:
+                                new_url = self.page.url.lower()
+                                if "/challenge/" not in new_url:
+                                    log("[验证] ✓ 验证已通过，重试...")
+                                    break
+                            except Exception:
+                                pass
+                        else:
+                            raise Exception(f"#{clean_tag} 验证超时")
+                        continue  # 重试 hashtag 导航
                     raise Exception(f"#{clean_tag} 触发验证挑战")
 
                 return  # 成功
