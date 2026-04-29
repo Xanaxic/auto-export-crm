@@ -202,45 +202,68 @@ class ScraperBase:
         self.random_delay(1, 3)
 
     def _launch_chrome_cdp(self, port: int, chrome_path: str = ""):
-        """自动查找并启动 Chrome（带 CDP 调试端口）"""
+        """智能启动Chrome：未运行→用真Profile；已运行→复制Cookies到临时Profile"""
         import subprocess
+        import shutil
 
         # 1. 找到 Chrome 可执行文件
         chrome_exe = self._find_chrome_exe(chrome_path)
         if not chrome_exe:
-            raise Exception("找不到 Chrome 安装路径，请在 config/settings.yaml 的 chrome_path 中手动指定")
+            raise Exception("找不到 Chrome，请在 settings.yaml 的 chrome_path 手动指定")
+        print(f"[CDP] Chrome: {chrome_exe}")
 
-        print(f"[CDP] Chrome 路径: {chrome_exe}")
-
-        # 2. 杀掉所有现有 Chrome 进程
-        print("[CDP] 关闭现有 Chrome 进程...")
+        # 2. 检测 Chrome 是否在运行
+        chrome_running = False
         try:
-            subprocess.run(["taskkill", "/F", "/IM", "chrome.exe"],
-                           capture_output=True, timeout=10)
-            # 等够5秒确保进程完全退出
-            time.sleep(5)
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, timeout=5
+            )
+            chrome_running = "chrome.exe" in result.stdout.lower()
         except Exception:
             pass
 
-        # 3. 启动 Chrome（你的真实Profile + 崩溃恢复抑制）
-        print(f"[CDP] 启动 Chrome（你的真实Profile）...")
-        subprocess.Popen(
-            [
-                chrome_exe,
-                f"--remote-debugging-port={port}",
-                "--remote-allow-origins=*",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-session-crashed-bubble",
-                "--disable-restore-session-state",
-                "--hide-crash-restore-bubble",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if not chrome_running:
+            # ── Chrome 未运行：直接用真 Profile 启动 ──
+            print("[CDP] Chrome 未运行，使用真实Profile启动...")
+            subprocess.Popen(
+                [chrome_exe, f"--remote-debugging-port={port}",
+                 "--remote-allow-origins=*", "--no-first-run",
+                 "--no-default-browser-check"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            # ── Chrome 在运行：复制 Cookies 到临时 Profile ──
+            print("[CDP] Chrome 正在运行，复制登录态到临时Profile...")
+            real_profile = Path(os.path.expandvars(
+                r"%LOCALAPPDATA%\Google\Chrome\User Data"))
+            temp_profile = Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile"
+            temp_profile.mkdir(parents=True, exist_ok=True)
 
-        # 4. 等待端口就绪（最多 30 秒）
-        print(f"[CDP] 等待端口 {port} 就绪...")
+            # 复制关键登录文件
+            copied = 0
+            for fname in ["Cookies", "Login Data", "Network/Cookies"]:
+                src = real_profile / "Default" / fname
+                dst = temp_profile / "Default" / fname
+                if src.exists():
+                    try:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(str(src), str(dst))
+                        copied += 1
+                    except Exception:
+                        pass
+            print(f"[CDP] 已复制 {copied} 个登录文件")
+
+            subprocess.Popen(
+                [chrome_exe, f"--remote-debugging-port={port}",
+                 "--remote-allow-origins=*",
+                 f"--user-data-dir={temp_profile}",
+                 "--no-first-run", "--no-default-browser-check"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+
+        # 3. 等待端口就绪
+        print(f"[CDP] 等待端口 {port}...")
         for i in range(30):
             time.sleep(1)
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -248,10 +271,9 @@ class ScraperBase:
             result = sock.connect_ex(("127.0.0.1", port))
             sock.close()
             if result == 0:
-                print(f"[CDP] ✓ 端口 {port} 已就绪（{i+1}s）")
-                break
-        else:
-            raise Exception(f"Chrome 已启动但 {port} 端口超时未就绪（30s）")
+                print(f"[CDP] ✓ 端口 {port} 就绪（{i+1}s）")
+                return
+        raise Exception(f"端口 {port} 超时未就绪（30s）")
 
     @staticmethod
     def _find_chrome_exe(preferred: str = "") -> str:
