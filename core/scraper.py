@@ -167,25 +167,21 @@ class ScraperBase:
             self._start_builtin()
 
     def _start_cdp(self, port: int, chrome_path: str = ""):
-        """CDP 模式：连接到已运行的 Chrome（需用户手动启动 Chrome_CDP.bat）"""
+        """CDP 模式：连接 Chrome。未运行则自动启动（使用用户真实Profile）"""
         self._is_cdp = True
         self.headless = False
 
         cdp_url = f"http://127.0.0.1:{port}"
-        print(f"[CDP] 连接 Chrome 调试端口 ({cdp_url})...")
+        print(f"[CDP] 连接 Chrome ({cdp_url})...")
 
         try:
             self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
             print("[CDP] ✓ 已连接到 Chrome")
-        except Exception as e:
-            print(f"[CDP] 连接失败: {e}")
-            print("")
-            print("  请按以下步骤操作：")
-            print("  1. 双击运行 Chrome_CDP.bat")
-            print("  2. 在 Chrome 中打开 instagram.com 并登录")
-            print("  3. 不要关闭 Chrome，回到软件重新开始采集")
-            print("")
-            raise
+        except Exception:
+            print("[CDP] Chrome 未运行，自动启动（使用你的真实Profile）...")
+            self._launch_chrome_cdp(port, chrome_path)
+            self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
+            print("[CDP] ✓ Chrome 已自动启动并连接")
 
         if self._browser.contexts:
             self.context = self._browser.contexts[0]
@@ -225,16 +221,13 @@ class ScraperBase:
         except Exception:
             pass
 
-        # 3. 启动 Chrome（独立实例 + 独立 Profile）
-        cdp_profile = str(Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile")
-        print(f"[CDP] 启动 Chrome（Profile: {cdp_profile}）...")
+        # 3. 启动 Chrome（使用你的真实 Profile — 含书签/密码/登录态）
+        print(f"[CDP] 启动 Chrome（你的真实Profile）...")
         subprocess.Popen(
             [
                 chrome_exe,
                 f"--remote-debugging-port={port}",
                 "--remote-allow-origins=*",
-                f"--user-data-dir={cdp_profile}",
-                "--new-window", "about:blank",
                 "--no-first-run",
                 "--no-default-browser-check",
             ],
