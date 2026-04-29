@@ -167,39 +167,36 @@ class ScraperBase:
             self._start_builtin()
 
     def _start_cdp(self, port: int, chrome_path: str = ""):
-        """CDP 模式：连接到 Chrome。未运行时自动启动 Chrome"""
+        """CDP 模式：连接到已运行的 Chrome（需用户手动启动 Chrome_CDP.bat）"""
         self._is_cdp = True
-        self.headless = False  # CDP 模式总是有界面
+        self.headless = False
 
         cdp_url = f"http://127.0.0.1:{port}"
-        print(f"[CDP] 检测 Chrome 调试端口 ({cdp_url})...")
+        print(f"[CDP] 连接 Chrome 调试端口 ({cdp_url})...")
 
-        # ── 先尝试直接连接 ──
         try:
             self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
-            print("[CDP] ✓ 连接到已有 Chrome 实例")
-        except Exception:
-            print("[CDP] Chrome 未运行，自动启动...")
-            self._launch_chrome_cdp(port, chrome_path)
-            # 重试连接
-            try:
-                self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
-                print("[CDP] ✓ 已连接自动启动的 Chrome")
-            except Exception as e:
-                print(f"[CDP] 自动启动后仍连接失败: {e}")
-                print("[CDP] 请手动运行 Chrome_CDP.bat 后再试")
-                raise
+            print("[CDP] ✓ 已连接到 Chrome")
+        except Exception as e:
+            print(f"[CDP] 连接失败: {e}")
+            print("")
+            print("  请按以下步骤操作：")
+            print("  1. 双击运行 Chrome_CDP.bat")
+            print("  2. 在 Chrome 中打开 instagram.com 并登录")
+            print("  3. 不要关闭 Chrome，回到软件重新开始采集")
+            print("")
+            raise
 
-        # 复用 Chrome 已有的默认 context（含所有 Cookie/登录态）
         if self._browser.contexts:
             self.context = self._browser.contexts[0]
-            print(f"[CDP] 复用现有浏览器会话（{len(self._browser.contexts)} 个上下文）")
+            pages = self.context.pages
+            print(f"[CDP] 复用浏览器会话（{len(pages)} 个标签页）")
         else:
             self.context = self._browser.new_context()
+            pages = []
             print("[CDP] 创建新上下文")
 
         # 使用已有的 page 或新建
-        pages = self.context.pages
         if pages:
             self.page = pages[0]
         else:

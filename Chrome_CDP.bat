@@ -1,65 +1,58 @@
 @echo off
-chcp 65001 >nul 2>&1
+REM ===================================================
+REM  Chrome CDP Launcher - Uses YOUR real Chrome profile
+REM  Login to Instagram FIRST, then start the scraper
+REM ===================================================
 echo ========================================
-echo    Chrome CDP Launcher v4 - Force New Instance
+echo    Chrome CDP Mode - Real Profile
 echo ========================================
+echo.
+echo This will restart Chrome with debug port 9222.
+echo Your extensions, bookmarks, and logins will be preserved.
+echo.
+echo IMPORTANT: After Chrome opens, manually go to Instagram
+echo and log in. Then start the scraper software.
 echo.
 
 :kill_loop
-echo Step 1: Force-close ALL Chrome processes...
+echo Step 1: Close Chrome...
 taskkill /F /IM chrome.exe >nul 2>&1
-echo Waiting 3 seconds...
-ping 127.0.0.1 -n 4 >nul
+ping 127.0.0.1 -n 3 >nul
 
-echo Step 2: Verify Chrome is dead...
 tasklist /FI "IMAGENAME eq chrome.exe" 2>nul | find "chrome.exe" >nul
 if not %ERRORLEVEL% EQU 0 goto start_chrome
-echo        Chrome still running!
-echo        Open Task Manager (Ctrl+Shift+Esc), find all chrome.exe, End Task.
-echo        Then press any key to retry...
-pause >nul
+echo        Chrome still running! Close all windows (check system tray).
+pause
 goto kill_loop
 
 :start_chrome
-echo        OK: Chrome is fully closed.
-echo.
-echo Step 3: Launch Chrome with CDP (FORCED new instance)...
-set "CDP_PROFILE=%TEMP%\chrome_cdp_profile"
-echo        Profile dir: %CDP_PROFILE%
-
+echo Step 2: Find Chrome...
+set "CHROME="
 if exist "C:\Program Files\Google\Chrome\Application\chrome.exe" (
     set "CHROME=C:\Program Files\Google\Chrome\Application\chrome.exe"
 ) else if exist "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" (
     set "CHROME=C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
-) else (
+) else if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" (
+    set "CHROME=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
+)
+
+if "%CHROME%"=="" (
     echo        FAIL: Chrome not found.
     pause
     exit /b 1
 )
+echo        Found: %CHROME%
 
-echo        Command: "%CHROME%" --remote-debugging-port=9222 --user-data-dir="%CDP_PROFILE%" --new-window about:blank
-start "" "%CHROME%" --remote-debugging-port=9222 --remote-allow-origins=* --user-data-dir="%CDP_PROFILE%" --new-window about:blank
-
-echo        Waiting for Chrome to start...
-ping 127.0.0.1 -n 8 >nul
+echo Step 3: Launch Chrome (YOUR profile, debug port 9222)...
+start "" "%CHROME%" --remote-debugging-port=9222 --remote-allow-origins=*
 
 echo.
-echo Step 4: Verify port 9222...
-netstat -ano 2>nul | find ":9222" | find "LISTENING" >nul
-if %ERRORLEVEL% EQU 0 (
-    echo.
-    echo ========================================
-    echo    SUCCESS - Port 9222 is LISTENING!
-    echo    Now run in same CMD window:
-    echo      venv\Scripts\python test_cdp_diagnostics.py
-    echo ========================================
-) else (
-    echo.
-    echo ========================================
-    echo    FAIL - Port 9222 still not open.
-    echo.
-    echo    LAST RESORT - copy this EXACT line into CMD:
-    echo    "%CHROME%" --remote-debugging-port=9222 --remote-allow-origins=* --user-data-dir="%TEMP%\chrome_cdp" --new-window about:blank
-    echo ========================================
-)
+echo ========================================
+echo    Chrome launched with YOUR profile.
+echo.
+echo    Next steps:
+echo    1. In Chrome, go to instagram.com
+echo    2. Log in to your Instagram account
+echo    3. Then start the scraper software
+echo ========================================
 pause

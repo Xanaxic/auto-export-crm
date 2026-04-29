@@ -279,15 +279,16 @@ class InstagramScraper(ScraperBase):
         log: Callable[[str], None],
         stop_check: Callable[[], bool],
     ) -> bool:
-        """统一处理登录失效：删除旧Cookie → 重新登录"""
-        log("[登录] 清除过期 Cookie...")
-        if self._state_file.exists():
-            try:
-                self._state_file.unlink()
-                log("[登录] 已删除过期 Cookie")
-            except Exception:
-                pass
+        """统一处理登录失效"""
         self._logged_in = False
+        if not self._is_cdp:
+            # 内置模式：删除旧 Cookie 文件
+            if self._state_file.exists():
+                try:
+                    self._state_file.unlink()
+                    log("[登录] 已删除过期 Cookie")
+                except Exception:
+                    pass
         return self._ensure_login(log, stop_check)
 
     def _ensure_login(
@@ -295,11 +296,15 @@ class InstagramScraper(ScraperBase):
         log: Callable[[str], None],
         stop_check: Callable[[], bool],
     ) -> bool:
-        """检测登录状态，未登录则弹出窗口让用户手动登录"""
+        """检测登录状态。CDP模式信任浏览器现有登录态，内置模式用Cookie文件"""
         if self._logged_in:
             return True
 
-        # 尝试恢复上次保存的登录态
+        # ── CDP 模式：浏览器是用户自己的，信任现有登录态 ──
+        if self._is_cdp:
+            return self._ensure_login_cdp(log, stop_check)
+
+        # ── 内置模式：用 Cookie 文件恢复登录态 ──
         if self._load_login_state():
             log("[登录] 正在验证保存的登录态...")
             try:
@@ -310,63 +315,83 @@ class InstagramScraper(ScraperBase):
                     self._logged_in = True
                     return True
                 else:
-                    log("[登录] Cookie 已失效（首页显示已登录但实际未登入）")
-                    # 删除无效 Cookie 文件，强制重新登录
+                    log("[登录] Cookie 已失效，需要重新登录")
                     if self._state_file.exists():
                         try:
                             self._state_file.unlink()
-                            log("[登录] 已删除过期 Cookie")
                         except Exception:
                             pass
             except Exception as e:
                 log(f"[登录] 验证登录态失败: {e}")
 
-        # 导航到 Instagram（如果还没在登录页）
-        # ⚠ /challenge/ 页面是安全验证，不能 navigate 走
-        log("[登录] 检查登录状态...")
+        return self._login_prompt(log, stop_check)
+
+    def _ensure_login_cdp(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+    ) -> bool:
+        """CDP 模式：检测浏览器当前页面是否已登录 Instagram"""
+        log("[登录] CDP 模式 — 检查浏览器当前登录状态...")
+
         try:
             current_url = self.page.url.lower()
 
-            if "/challenge/" in current_url:
-                # 用户在安全验证页面（识图/CAPTCHA），等待完成
-                log("[登录] 检测到安全验证页面，请完成验证...")
-                log("[登录] 验证完成前不会刷新页面，请放心操作")
-                # 等待验证通过（最多 120 秒）
-                for _ in range(40):
+            # 如果不在 Instagram，导航过去
+            if "instagram.com" not in current_url:
+                log("[登录] 当前不在 Instagram，正在打开...")
+                self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
+                self.random_delay(3, 5)
+
+            # 检测是否已登录
+            if self._is_truly_logged_in():
+                log("[登录] ✓ 检测到已登录的 Instagram 账号")
+                self._logged_in = True
+                return True
+
+            # 在安全验证页
+            if "/challenge/" in self.page.url.lower():
+                log("[登录] 检测到安全验证页面，请先在浏览器中完成验证...")
+                for _ in range(60):
                     if stop_check():
                         return False
                     time.sleep(3)
                     try:
-                        new_url = self.page.url.lower()
-                        if "/challenge/" not in new_url and "instagram.com" in new_url:
-                            log("[登录] ✓ 验证已通过")
+                        if "/challenge/" not in self.page.url.lower():
+                            if self._is_truly_logged_in():
+                                log("[登录] ✓ 验证通过，已登录")
+                                self._logged_in = True
+                                return True
                             break
                     except Exception:
                         pass
-                else:
-                    log("[登录] 验证超时，请重试")
-                    return False
-            elif "instagram.com" not in current_url:
-                self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
-            else:
-                self.page.reload(wait_until="domcontentloaded", timeout=15000)
-            self.random_delay(3, 5)
+                log("[登录] 验证超时或未完成")
+
+            # 未登录 → 引导用户
+            log("")
+            log("╔═══════════════════════════════════════════════╗")
+            log("║     Instagram 未登录                            ║")
+            log("║                                                ║")
+            log("║   请在 Chrome 浏览器中手动登录 Instagram          ║")
+            log("║   登录完成后，点击软件的「停止」再「开始采集」      ║")
+            log("╚═══════════════════════════════════════════════╝")
+            log("")
+            return False
+
         except Exception as e:
             err = str(e)
             if "closed" in err.lower():
-                log("[登录] 浏览器已关闭，无法继续登录")
+                log("[登录] 浏览器已关闭")
             else:
-                log(f"[登录] 访问 Instagram 失败: {e}")
+                log(f"[登录] 检测失败: {e}")
             return False
 
-        # 检测是否已登录
-        if self._is_truly_logged_in():
-            log("[登录] 已登录（复用持久化 Cookie）")
-            self._logged_in = True
-            self._save_login_state()
-            return True
-
-        # 未登录 → 弹出窗口让用户手动登录
+    def _login_prompt(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+    ) -> bool:
+        """内置模式：弹出登录提示，等待用户手动登录"""
         log("")
         log("╔═══════════════════════════════════════════════╗")
         log("║     检测到 Instagram 未登录                     ║")
