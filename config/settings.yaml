@@ -11,12 +11,13 @@ proxy:
   password: ''
 
 # CDP 模式：连接到你已经登录的真实 Chrome，复用真实浏览器指纹和 Cookie
-# 开启后 Instagram 几乎不会被检测为自动化——因为用的就是你日常刷的浏览器
-# 使用前需要手动启动 Chrome：chrome.exe --remote-debugging-port=9222
+# 软件会自动启动 Chrome（无需手动操作），如果已有符合的 Chrome 则直接复用
 browser:
   cdp:
     enabled: true
     port: 9222
+    # Chrome 安装路径（留空自动探测）
+    chrome_path: ""
 
 messenger:
   mode: semi

@@ -116,15 +116,15 @@ def load_proxy_config():
 
 
 def load_cdp_config():
-    """加载 CDP 配置，返回 (enabled, port)"""
+    """加载 CDP 配置，返回 (enabled, port, chrome_path)"""
     try:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f)
     except Exception:
-        return False, 9222
+        return False, 9222, ""
 
     cdp = cfg.get("browser", {}).get("cdp", {})
-    return cdp.get("enabled", False), cdp.get("port", 9222)
+    return cdp.get("enabled", False), cdp.get("port", 9222), cdp.get("chrome_path", "")
 
 
 # 真实的桌面端 User-Agent 池（Chrome 稳定版）
@@ -160,37 +160,43 @@ class ScraperBase:
         """启动浏览器。CDP 模式连真实 Chrome，否则自启浏览器"""
         self._playwright = sync_playwright().start()
 
-        cdp_enabled, cdp_port = load_cdp_config()
+        cdp_enabled, cdp_port, chrome_path = load_cdp_config()
         if cdp_enabled:
-            self._start_cdp(cdp_port)
+            self._start_cdp(cdp_port, chrome_path)
         else:
             self._start_builtin()
 
-    def _start_cdp(self, port: int):
-        """CDP 模式：连接到用户已打开的 Chrome"""
+    def _start_cdp(self, port: int, chrome_path: str = ""):
+        """CDP 模式：连接到 Chrome。未运行时自动启动 Chrome"""
         self._is_cdp = True
         self.headless = False  # CDP 模式总是有界面
 
         cdp_url = f"http://127.0.0.1:{port}"
-        print(f"[CDP] 正在连接到 Chrome (127.0.0.1:{port})...")
+        print(f"[CDP] 检测 Chrome 调试端口 ({cdp_url})...")
 
+        # ── 先尝试直接连接 ──
         try:
             self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
-        except Exception as e:
-            print(f"[CDP] 连接失败: {e}")
-            print("[CDP] 请确保已从 Windows 手动启动 Chrome：")
-            print(f"      1. 完全关闭所有 Chrome 窗口")
-            print(f"      2. Win+R 运行: chrome.exe --remote-debugging-port={port}")
-            print(f"      3. 确认 Chrome 窗口出现后，再启动采集")
-            raise
+            print("[CDP] ✓ 连接到已有 Chrome 实例")
+        except Exception:
+            print("[CDP] Chrome 未运行，自动启动...")
+            self._launch_chrome_cdp(port, chrome_path)
+            # 重试连接
+            try:
+                self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
+                print("[CDP] ✓ 已连接自动启动的 Chrome")
+            except Exception as e:
+                print(f"[CDP] 自动启动后仍连接失败: {e}")
+                print("[CDP] 请手动运行 Chrome_CDP.bat 后再试")
+                raise
 
         # 复用 Chrome 已有的默认 context（含所有 Cookie/登录态）
         if self._browser.contexts:
             self.context = self._browser.contexts[0]
-            print(f"[CDP] ✓ 已连接，复用现有浏览器会话（{len(self._browser.contexts)} 个上下文）")
+            print(f"[CDP] 复用现有浏览器会话（{len(self._browser.contexts)} 个上下文）")
         else:
             self.context = self._browser.new_context()
-            print("[CDP] ✓ 已连接，创建新上下文")
+            print("[CDP] 创建新上下文")
 
         # 使用已有的 page 或新建
         pages = self.context.pages
@@ -201,6 +207,94 @@ class ScraperBase:
 
         print("[CDP] 使用真实浏览器，无需预热")
         self.random_delay(1, 3)
+
+    def _launch_chrome_cdp(self, port: int, chrome_path: str = ""):
+        """自动查找并启动 Chrome（带 CDP 调试端口）"""
+        import subprocess
+
+        # 1. 找到 Chrome 可执行文件
+        chrome_exe = self._find_chrome_exe(chrome_path)
+        if not chrome_exe:
+            raise Exception("找不到 Chrome 安装路径，请在 config/settings.yaml 的 chrome_path 中手动指定")
+
+        print(f"[CDP] Chrome 路径: {chrome_exe}")
+
+        # 2. 杀掉所有现有 Chrome 进程
+        print("[CDP] 关闭现有 Chrome 进程...")
+        try:
+            subprocess.run(["taskkill", "/F", "/IM", "chrome.exe"],
+                           capture_output=True, timeout=10)
+            time.sleep(3)
+        except Exception:
+            pass
+
+        # 3. 启动 Chrome（独立实例 + 独立 Profile）
+        cdp_profile = str(Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile")
+        print(f"[CDP] 启动 Chrome（Profile: {cdp_profile}）...")
+        subprocess.Popen(
+            [
+                chrome_exe,
+                f"--remote-debugging-port={port}",
+                "--remote-allow-origins=*",
+                f"--user-data-dir={cdp_profile}",
+                "--new-window", "about:blank",
+                "--no-first-run",
+                "--no-default-browser-check",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        # 4. 等待端口就绪（最多 20 秒）
+        print(f"[CDP] 等待端口 {port} 就绪...")
+        for i in range(20):
+            time.sleep(1)
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(0.5)
+            result = sock.connect_ex(("127.0.0.1", port))
+            sock.close()
+            if result == 0:
+                print(f"[CDP] ✓ 端口 {port} 已就绪（{i+1}s）")
+                break
+        else:
+            raise Exception(f"Chrome 已启动但 {port} 端口超时未就绪（20s）")
+
+    @staticmethod
+    def _find_chrome_exe(preferred: str = "") -> str:
+        """查找 Chrome 可执行文件路径"""
+        import subprocess
+
+        # 优先使用配置的路径
+        if preferred and Path(preferred).exists():
+            return preferred
+
+        # 标准安装路径
+        candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+        ]
+        for p in candidates:
+            if Path(p).exists():
+                return p
+
+        # 从注册表查找
+        try:
+            result = subprocess.run(
+                ['reg', 'query',
+                 r'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe',
+                 '/ve'],
+                capture_output=True, text=True, timeout=5
+            )
+            for line in result.stdout.splitlines():
+                if 'REG_SZ' in line or 'REG_EXPAND_SZ' in line:
+                    path = line.strip().split('    ')[-1].strip()
+                    if Path(path).exists():
+                        return path
+        except Exception:
+            pass
+
+        return ""
 
     def _start_builtin(self):
         """内置模式：Playwright 自启 Chromium"""
