@@ -155,6 +155,7 @@ class ScraperBase:
         self._playwright = None
         self._browser = None  # CDP 模式下的 browser 对象
         self._is_cdp = False
+        self._skip_warmup = False  # 验证接管时跳过预热
 
     def start(self):
         """启动浏览器。CDP 模式连真实 Chrome，否则自启浏览器"""
@@ -368,8 +369,10 @@ class ScraperBase:
         self.page = self.context.new_page()
         self.random_delay(1, 3)
 
-        # ===== 预热流程：模拟真实用户的首次上网行为 =====
-        self._warm_up()
+        # 预热（验证接管时跳过）
+        if not self._skip_warmup:
+            self._warm_up()
+        self._skip_warmup = False  # 重置
 
     def _warm_up(self):
         """预热：先访问几个正常网站，建立正常用户画像，最后到 Google 首页"""
@@ -453,6 +456,7 @@ class ScraperBase:
         print("[切换] 检测到人机验证，切换到有界面模式...")
         self.close()
         self.headless = False
+        self._skip_warmup = True  # 验证接管时不预热
         self.start()
         if goto_url:
             try:
@@ -476,6 +480,7 @@ class ScraperBase:
         print("[切换] 验证已通过，关闭浏览器窗口，切回无头模式...")
         self.close()
         self.headless = True
+        self._skip_warmup = True  # 切回无头时也不预热
         self.start()
         if goto_url:
             try:

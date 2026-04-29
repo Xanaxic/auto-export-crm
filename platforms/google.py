@@ -287,12 +287,14 @@ class GoogleScraper(ScraperBase):
         if any(p in url for p in challenge_url_patterns):
             return True
 
-        # 检测 reCAPTCHA iframe 或元素
+        # 检测 reCAPTCHA 可见元素（不检查 iframe — reCAPTCHA v3 在所有页面留隐形 iframe）
         try:
-            recaptcha_frames = self.page.locator("iframe[src*='recaptcha'], iframe[src*='google.com/recaptcha']").count()
-            if recaptcha_frames > 0:
-                return True
-            if self.page.locator("#recaptcha-anchor, .recaptcha-checkbox-border, .g-recaptcha").count() > 0:
+            # 只在有可见 CAPTCHA 组件时才认为在验证中
+            visible = self.page.locator(
+                "#recaptcha-anchor, .recaptcha-checkbox-border, .g-recaptcha, "
+                "iframe[src*='recaptcha'][width]:not([width='0'])"
+            ).count()
+            if visible > 0:
                 return True
         except Exception:
             pass
