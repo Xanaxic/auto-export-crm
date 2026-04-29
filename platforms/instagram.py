@@ -133,7 +133,7 @@ class InstagramScraper(ScraperBase):
                     self._handle_challenge(log, should_stop, f"#{tag}")
                     # 验证后需要重新导航到 hashtag
                     try:
-                        self._search_hashtag(tag, log)
+                        self._search_hashtag(tag, log, should_stop)
                     except Exception:
                         continue
 
@@ -150,7 +150,7 @@ class InstagramScraper(ScraperBase):
 
                 log(f"\n[Hashtag] #{tag}")
                 try:
-                    self._search_hashtag(tag, log)
+                    self._search_hashtag(tag, log, should_stop)
                 except Exception as e:
                     log(f"[跳过] 访问 #{tag} 失败: {e}")
                     continue
@@ -178,7 +178,7 @@ class InstagramScraper(ScraperBase):
                         self._handle_challenge(log, should_stop, f"@{username}")
                         # 验证后继续下一个用户（当前 hashtag 页可能丢失，重新导航）
                         try:
-                            self._search_hashtag(tag, log)
+                            self._search_hashtag(tag, log, should_stop)
                         except Exception:
                             pass
                         continue
@@ -425,24 +425,44 @@ class InstagramScraper(ScraperBase):
 
     # ── Hashtag 搜索 ──────────────────────────────────────
 
-    def _search_hashtag(self, tag: str, log: Callable[[str], None]):
-        """导航到 hashtag 页面，被重定向则抛异常"""
+    def _search_hashtag(self, tag: str, log: Callable[[str], None],
+                        stop_check: Callable[[], bool] = None):
+        """导航到 hashtag 页面，被重定向到登录页时自动触发重新登录"""
         clean_tag = tag.strip().lstrip("#")
         url = f"https://www.instagram.com/explore/tags/{clean_tag}/"
-        try:
-            self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            self.random_delay(4, 8)
-            self._dismiss_popups()
 
-            # 验证是否被静默重定向到登录/限制页
-            current_url = self.page.url.lower()
-            if "/accounts/login/" in current_url:
-                raise Exception(f"#{clean_tag} 被重定向到登录页（账号可能被限制）")
-            if "/challenge/" in current_url or "challenge_required" in current_url:
-                raise Exception(f"#{clean_tag} 触发验证挑战")
-        except Exception as e:
-            log(f"[错误] 访问 #{clean_tag} 失败: {e}")
-            raise
+        max_retries = 2  # 最多重试一次（登录后重试）
+        for attempt in range(max_retries):
+            try:
+                self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                self.random_delay(4, 8)
+                self._dismiss_popups()
+
+                current_url = self.page.url.lower()
+
+                # 检测重定向到登录页 → 登录态丢失
+                if "/accounts/login/" in current_url:
+                    if attempt == 0 and stop_check:
+                        log(f"[登录] #{clean_tag} 被重定向到登录页，登录态已失效")
+                        log("[登录] 正在重新登录...")
+                        self._logged_in = False
+                        if self._ensure_login(log, stop_check):
+                            log("[登录] ✓ 重新登录成功，继续采集")
+                            continue  # 重试 hashtag 导航
+                        else:
+                            log("[登录] ✗ 重新登录失败")
+                    raise Exception(f"#{clean_tag} 被重定向到登录页（登录态已失效）")
+
+                if "/challenge/" in current_url or "challenge_required" in current_url:
+                    raise Exception(f"#{clean_tag} 触发验证挑战")
+
+                return  # 成功
+
+            except Exception as e:
+                if "登录态已失效" in str(e) and attempt < max_retries - 1:
+                    continue  # 已处理过重登录，继续重试
+                log(f"[错误] 访问 #{clean_tag} 失败: {e}")
+                raise
 
     def _scroll_and_collect_profiles(
         self,
