@@ -134,7 +134,7 @@ class InstagramScraper(ScraperBase):
                 if self._check_security_challenge():
                     self._handle_challenge(log, should_stop, f"#{tag}")
                     try:
-                        self._search_hashtag(tag, log)
+                        self._search_hashtag(tag, log, should_stop)
                     except LoginRequiredError:
                         if self._handle_login_required(log, should_stop):
                             continue  # 重试当前 hashtag
@@ -155,13 +155,13 @@ class InstagramScraper(ScraperBase):
 
                 log(f"\n[Hashtag] #{tag}")
                 try:
-                    self._search_hashtag(tag, log)
+                    self._search_hashtag(tag, log, should_stop)
                 except LoginRequiredError:
                     log(f"[登录] #{tag} 需要登录，正在重新登录...")
                     if self._handle_login_required(log, should_stop):
                         # 重试同一个 hashtag
                         try:
-                            self._search_hashtag(tag, log)
+                            self._search_hashtag(tag, log, should_stop)
                         except Exception as e:
                             log(f"[跳过] 访问 #{tag} 失败: {e}")
                             continue
@@ -195,7 +195,7 @@ class InstagramScraper(ScraperBase):
                         self._handle_challenge(log, should_stop, f"@{username}")
                         # 验证后继续下一个用户（当前 hashtag 页可能丢失，重新导航）
                         try:
-                            self._search_hashtag(tag, log)
+                            self._search_hashtag(tag, log, should_stop)
                         except Exception:
                             pass
                         continue
@@ -514,8 +514,9 @@ class InstagramScraper(ScraperBase):
 
     # ── Hashtag 搜索 ──────────────────────────────────────
 
-    def _search_hashtag(self, tag: str, log: Callable[[str], None]):
-        """导航到 hashtag 页面，登录失效时抛 LoginRequiredError"""
+    def _search_hashtag(self, tag: str, log: Callable[[str], None],
+                        stop_check: Callable[[], bool] = None):
+        """导航到 hashtag 页面。登录失效抛 LoginRequiredError，验证页等待用户完成"""
         clean_tag = tag.strip().lstrip("#")
         url = f"https://www.instagram.com/explore/tags/{clean_tag}/"
 
@@ -525,11 +526,30 @@ class InstagramScraper(ScraperBase):
 
         current_url = self.page.url.lower()
 
+        # 登录页 → 抛 LoginRequiredError，由 search() 主循环统一重登录
         if "/accounts/login/" in current_url:
             raise LoginRequiredError(f"#{clean_tag} 需要登录")
 
+        # 安全验证页 → 等待用户完成，不抛异常
         if "/challenge/" in current_url or "challenge_required" in current_url:
-            raise LoginRequiredError(f"#{clean_tag} 触发安全验证")
+            log(f"[验证] #{clean_tag} 触发安全验证，请在浏览器中完成...")
+            for i in range(60):  # 最多等 3 分钟
+                if stop_check and stop_check():
+                    raise LoginRequiredError("用户取消")
+                time.sleep(3)
+                try:
+                    new_url = self.page.url.lower()
+                    if "/challenge/" not in new_url and "challenge_required" not in new_url:
+                        log("[验证] ✓ 验证已通过")
+                        # 验证通过后检查是否回到了登录页
+                        if "/accounts/login/" in new_url:
+                            raise LoginRequiredError("验证后仍需登录")
+                        return
+                except Exception:
+                    pass
+                if i % 10 == 9:
+                    log(f"[验证] 仍在等待... ({ (i+1)*3 }秒)")
+            raise LoginRequiredError(f"#{clean_tag} 验证超时")
 
     def _scroll_and_collect_profiles(
         self,
