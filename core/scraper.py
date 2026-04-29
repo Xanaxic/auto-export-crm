@@ -217,11 +217,12 @@ class ScraperBase:
         try:
             subprocess.run(["taskkill", "/F", "/IM", "chrome.exe"],
                            capture_output=True, timeout=10)
-            time.sleep(3)
+            # 等够5秒确保进程完全退出
+            time.sleep(5)
         except Exception:
             pass
 
-        # 3. 启动 Chrome（使用你的真实 Profile — 含书签/密码/登录态）
+        # 3. 启动 Chrome（你的真实Profile + 崩溃恢复抑制）
         print(f"[CDP] 启动 Chrome（你的真实Profile）...")
         subprocess.Popen(
             [
@@ -230,14 +231,17 @@ class ScraperBase:
                 "--remote-allow-origins=*",
                 "--no-first-run",
                 "--no-default-browser-check",
+                "--disable-session-crashed-bubble",
+                "--disable-restore-session-state",
+                "--hide-crash-restore-bubble",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
 
-        # 4. 等待端口就绪（最多 20 秒）
+        # 4. 等待端口就绪（最多 30 秒）
         print(f"[CDP] 等待端口 {port} 就绪...")
-        for i in range(20):
+        for i in range(30):
             time.sleep(1)
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(0.5)
@@ -247,7 +251,7 @@ class ScraperBase:
                 print(f"[CDP] ✓ 端口 {port} 已就绪（{i+1}s）")
                 break
         else:
-            raise Exception(f"Chrome 已启动但 {port} 端口超时未就绪（20s）")
+            raise Exception(f"Chrome 已启动但 {port} 端口超时未就绪（30s）")
 
     @staticmethod
     def _find_chrome_exe(preferred: str = "") -> str:
