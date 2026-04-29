@@ -9,6 +9,7 @@ from platforms.google import GoogleScraper
 from platforms.instagram import InstagramScraper
 from platforms.whatsapp import WhatsAppScraper
 from ui.pages.instagram_page import InstagramPage
+from ui.pages.whatsapp_page import WhatsAppPage
 
 
 class ScrapeWorker(QThread):
@@ -247,6 +248,9 @@ class ScrapePage(QWidget):
         # 如果是 Instagram 采集，转发到 Instagram 监控页面
         if hasattr(self, '_current_platform') and self._current_platform == "Instagram":
             InstagramPage.emit_log(msg)
+        # 如果是 WhatsApp 采集，转发到 WhatsApp 监控页面
+        if hasattr(self, '_current_platform') and self._current_platform == "WhatsApp":
+            WhatsAppPage.emit_log(msg)
 
     def update_progress(self, current, total):
         pct = int(current / total * 100) if total > 0 else 0

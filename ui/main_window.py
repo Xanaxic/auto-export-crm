@@ -13,6 +13,7 @@ from ui.pages.leads_page import LeadsPage
 from ui.pages.tasks_page import TasksPage
 from ui.pages.settings_page import SettingsPage
 from ui.pages.instagram_page import InstagramPage
+from ui.pages.whatsapp_page import WhatsAppPage
 from core.database import init_database
 
 
@@ -44,6 +45,7 @@ class MainWindow(QMainWindow):
             ("客户池", "leads"),
             ("任务记录", "tasks"),
             ("Instagram", "instagram"),
+            ("WhatsApp", "whatsapp"),
             ("系统设置", "settings"),
         ]
 
@@ -89,13 +91,17 @@ class MainWindow(QMainWindow):
                 and self.scrape_page.worker._is_running
             ),
         )
+        self.whatsapp_page = WhatsAppPage(
+            switch_to_scrape_callback=lambda: self._switch_to_scrape_with_whatsapp(),
+        )
         self.settings_page = SettingsPage()
 
         self.stack.addWidget(self.scrape_page)    # 0
         self.stack.addWidget(self.leads_page)     # 1
         self.stack.addWidget(self.tasks_page)     # 2
         self.stack.addWidget(self.instagram_page) # 3
-        self.stack.addWidget(self.settings_page)  # 4
+        self.stack.addWidget(self.whatsapp_page)  # 4
+        self.stack.addWidget(self.settings_page)  # 5
 
         right_layout.addWidget(self.stack, stretch=1)
 
@@ -117,7 +123,8 @@ class MainWindow(QMainWindow):
             1: ("客户池", self.leads_page),
             2: ("任务记录", self.tasks_page),
             3: ("Instagram", self.instagram_page),
-            4: ("系统设置", self.settings_page),
+            4: ("WhatsApp", self.whatsapp_page),
+            5: ("系统设置", self.settings_page),
         }
         if index in nav_map:
             title, page = nav_map[index]
@@ -131,6 +138,12 @@ class MainWindow(QMainWindow):
         """从 Instagram 页面跳转到获客采集，并自动选择 Instagram 平台"""
         self.nav_list.setCurrentRow(0)
         self.scrape_page.platform_combo.setCurrentText("Instagram")
+        self.scrape_page.keyword_input.setFocus()
+
+    def _switch_to_scrape_with_whatsapp(self):
+        """从 WhatsApp 页面跳转到获客采集，并自动选择 WhatsApp 平台"""
+        self.nav_list.setCurrentRow(0)
+        self.scrape_page.platform_combo.setCurrentText("WhatsApp")
         self.scrape_page.keyword_input.setFocus()
 
 
