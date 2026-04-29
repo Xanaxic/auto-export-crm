@@ -281,12 +281,21 @@ class InstagramScraper(ScraperBase):
             except Exception as e:
                 log(f"[登录] 验证登录态失败: {e}")
 
+        # 未恢复 → 导航到 Instagram（如果还没在登录页）
         log("[登录] 检查登录状态...")
         try:
-            self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
+            current_url = self.page.url.lower()
+            if "instagram.com" not in current_url or "/challenge/" in current_url:
+                self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
+            else:
+                self.page.reload(wait_until="domcontentloaded", timeout=15000)
             self.random_delay(3, 5)
         except Exception as e:
-            log(f"[登录] 访问 Instagram 失败: {e}")
+            err = str(e)
+            if "closed" in err.lower():
+                log("[登录] 浏览器已关闭，无法继续登录")
+            else:
+                log(f"[登录] 访问 Instagram 失败: {e}")
             return False
 
         # 检测是否已登录
@@ -303,7 +312,7 @@ class InstagramScraper(ScraperBase):
         log("║                                               ║")
         log("║   请在浏览器窗口中手动登录你的 Instagram 账号      ║")
         log("║   登录成功后，登录态将自动保存，下次无需重复登录  ║")
-        log("║   软件将在检测到登录成功后自动继续...             ║")
+        log("║   （请勿关闭浏览器窗口，登录完成前勿操作软件）     ║")
         log("╚═══════════════════════════════════════════════╝")
         log("")
 
@@ -427,11 +436,11 @@ class InstagramScraper(ScraperBase):
 
     def _search_hashtag(self, tag: str, log: Callable[[str], None],
                         stop_check: Callable[[], bool] = None):
-        """导航到 hashtag 页面，被重定向到登录页时自动触发重新登录"""
+        """导航到 hashtag 页面，被重定向到登录页时清除旧Cookie再重新登录"""
         clean_tag = tag.strip().lstrip("#")
         url = f"https://www.instagram.com/explore/tags/{clean_tag}/"
 
-        max_retries = 2  # 最多重试一次（登录后重试）
+        max_retries = 2
         for attempt in range(max_retries):
             try:
                 self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -440,18 +449,25 @@ class InstagramScraper(ScraperBase):
 
                 current_url = self.page.url.lower()
 
-                # 检测重定向到登录页 → 登录态丢失
+                # 检测重定向到登录页 → Cookie 失效，删除后重新登录
                 if "/accounts/login/" in current_url:
                     if attempt == 0 and stop_check:
-                        log(f"[登录] #{clean_tag} 被重定向到登录页，登录态已失效")
-                        log("[登录] 正在重新登录...")
+                        log(f"[登录] #{clean_tag} Cookie 失效，清除旧登录态...")
+                        # 删除旧 Cookie 文件，强制弹出登录窗口
+                        if self._state_file.exists():
+                            try:
+                                self._state_file.unlink()
+                                log("[登录] 已删除过期 Cookie")
+                            except Exception:
+                                pass
                         self._logged_in = False
+                        log("[登录] 请在弹出的浏览器窗口中登录 Instagram...")
                         if self._ensure_login(log, stop_check):
-                            log("[登录] ✓ 重新登录成功，继续采集")
-                            continue  # 重试 hashtag 导航
+                            log("[登录] ✓ 登录成功，继续采集")
+                            continue  # 重试
                         else:
-                            log("[登录] ✗ 重新登录失败")
-                    raise Exception(f"#{clean_tag} 被重定向到登录页（登录态已失效）")
+                            log("[登录] ✗ 登录失败或取消")
+                    raise Exception(f"#{clean_tag} 登录态已失效，请重新登录")
 
                 if "/challenge/" in current_url or "challenge_required" in current_url:
                     raise Exception(f"#{clean_tag} 触发验证挑战")
@@ -459,8 +475,9 @@ class InstagramScraper(ScraperBase):
                 return  # 成功
 
             except Exception as e:
-                if "登录态已失效" in str(e) and attempt < max_retries - 1:
-                    continue  # 已处理过重登录，继续重试
+                err_msg = str(e)
+                if ("登录态已失效" in err_msg or "已被关闭" in err_msg) and attempt < max_retries - 1:
+                    continue
                 log(f"[错误] 访问 #{clean_tag} 失败: {e}")
                 raise
 

@@ -79,8 +79,8 @@ class ScrapeWorker(QThread):
     def _run_whatsapp(self):
         """WhatsApp 采集：通过 Google 搜索 WhatsApp 号码和群链接"""
         try:
-            # WhatsApp 通过 Google 搜索发现，CDP 模式下 headless=True 也可用
-            scraper = WhatsAppScraper(headless=True)
+            # WhatsApp 默认有界面模式（方便查看采集过程）
+            scraper = WhatsAppScraper(headless=False)
             results = scraper.search(
                 keyword=self.keyword,
                 target_count=self.target_count,
