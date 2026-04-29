@@ -272,16 +272,23 @@ class InstagramScraper(ScraperBase):
             try:
                 self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
                 self.random_delay(3, 5)
-                if self._is_logged_in():
+                if self._is_truly_logged_in():
                     log("[登录] ✓ 登录态有效，已自动恢复")
                     self._logged_in = True
                     return True
                 else:
-                    log("[登录] 保存的登录态已过期，需要重新登录")
+                    log("[登录] Cookie 已失效（首页显示已登录但实际未登入）")
+                    # 删除无效 Cookie 文件，强制重新登录
+                    if self._state_file.exists():
+                        try:
+                            self._state_file.unlink()
+                            log("[登录] 已删除过期 Cookie")
+                        except Exception:
+                            pass
             except Exception as e:
                 log(f"[登录] 验证登录态失败: {e}")
 
-        # 未恢复 → 导航到 Instagram（如果还没在登录页）
+        # 导航到 Instagram（如果还没在登录页）
         log("[登录] 检查登录状态...")
         try:
             current_url = self.page.url.lower()
@@ -299,7 +306,7 @@ class InstagramScraper(ScraperBase):
             return False
 
         # 检测是否已登录
-        if self._is_logged_in():
+        if self._is_truly_logged_in():
             log("[登录] 已登录（复用持久化 Cookie）")
             self._logged_in = True
             self._save_login_state()
@@ -356,6 +363,16 @@ class InstagramScraper(ScraperBase):
         except Exception:
             return False
 
+    def _is_truly_logged_in(self) -> bool:
+        """硬验证：软检测 + URL 检查，避免假阳性"""
+        if not self._is_logged_in():
+            return False
+        # 关键：如果在 /accounts/ 路径上，一定是登录/注册页
+        url = self.page.url.lower()
+        if "/accounts/" in url:
+            return False
+        return True
+
     def _wait_for_login(
         self,
         log: Callable[[str], None],
@@ -375,7 +392,7 @@ class InstagramScraper(ScraperBase):
             time.sleep(3)
 
             try:
-                if self._is_logged_in():
+                if self._is_truly_logged_in():
                     log("[登录] ✓ 登录成功！登录态已保存，下次自动登录")
                     self._logged_in = True
                     self._save_login_state()
@@ -900,7 +917,7 @@ class InstagramScraper(ScraperBase):
             if not still_challenged:
                 # 确认页面恢复正常
                 try:
-                    if self._is_logged_in() or self.page.locator("article, div[role='feed']").count() > 0:
+                    if self._is_truly_logged_in() or self.page.locator("article, div[role='feed']").count() > 0:
                         self.random_delay(2, 3)
                         return True
                 except Exception:
