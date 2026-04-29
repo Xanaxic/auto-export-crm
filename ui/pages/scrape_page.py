@@ -7,6 +7,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from core.database import JobManager, LeadManager
 from platforms.google import GoogleScraper
 from platforms.instagram import InstagramScraper
+from platforms.whatsapp import WhatsAppScraper
 from ui.pages.instagram_page import InstagramPage
 
 
@@ -30,6 +31,8 @@ class ScrapeWorker(QThread):
             self._run_google()
         elif self.platform == "Instagram":
             self._run_instagram()
+        elif self.platform == "WhatsApp":
+            self._run_whatsapp()
         else:
             self.log_signal.emit(f"[暂不支持] {self.platform} 采集引擎待开发")
             self.finished_signal.emit(0)
@@ -63,6 +66,24 @@ class ScrapeWorker(QThread):
                 keyword="",
                 hashtags=tags,
                 target_count=self.target_count,
+                log_callback=lambda msg: self.log_signal.emit(msg),
+                progress_callback=lambda cur, tot: self.progress_signal.emit(cur, tot),
+                stop_check=lambda: not self._is_running,
+            )
+            self.finished_signal.emit(len(results))
+        except Exception as e:
+            self.log_signal.emit(f"[错误] 采集异常: {e}")
+            self.finished_signal.emit(0)
+
+    def _run_whatsapp(self):
+        """WhatsApp 采集：通过 Google 搜索 WhatsApp 号码和群链接"""
+        try:
+            # WhatsApp 通过 Google 搜索发现，CDP 模式下 headless=True 也可用
+            scraper = WhatsAppScraper(headless=True)
+            results = scraper.search(
+                keyword=self.keyword,
+                target_count=self.target_count,
+                region=self.region,
                 log_callback=lambda msg: self.log_signal.emit(msg),
                 progress_callback=lambda cur, tot: self.progress_signal.emit(cur, tot),
                 stop_check=lambda: not self._is_running,
@@ -130,7 +151,7 @@ class ScrapePage(QWidget):
         keyword_row = QHBoxLayout()
         keyword_row.addWidget(QLabel("关键词:"))
         self.keyword_input = QLineEdit()
-        self.keyword_input.setPlaceholderText("Google: car exporter Dubai  |  Instagram: cardealer, carexport")
+        self.keyword_input.setPlaceholderText("Google/WhatsApp: car exporter Dubai  |  Instagram: cardealer, carexport")
         keyword_row.addWidget(self.keyword_input)
         config_layout.addLayout(keyword_row)
 

@@ -38,3 +38,6 @@ data/
 
 # Debug / Test files
 test_*.py
+
+# Hermes Agent plans
+.hermes/
