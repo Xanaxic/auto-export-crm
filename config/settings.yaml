@@ -14,7 +14,7 @@ proxy:
 # 软件会自动启动 Chrome（无需手动操作），如果已有符合的 Chrome 则直接复用
 browser:
   cdp:
-    enabled: false
+    enabled: true
     port: 9222
     # Chrome 安装路径（留空自动探测）
     chrome_path: ""

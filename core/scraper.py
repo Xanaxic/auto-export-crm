@@ -203,7 +203,7 @@ class ScraperBase:
         self.random_delay(1, 3)
 
     def _launch_chrome_cdp(self, port: int, chrome_path: str = ""):
-        """关闭Chrome（温柔优先）→ 用真Profile启动 → 等端口就绪"""
+        """智能启动Chrome：未运行→用真Profile；已运行→复制Cookies到临时Profile启动独立实例"""
         import subprocess
         import shutil
 
@@ -213,7 +213,7 @@ class ScraperBase:
             raise Exception("找不到 Chrome，请在 settings.yaml 的 chrome_path 手动指定")
         print(f"[CDP] Chrome: {chrome_exe}")
 
-        # 2. 关闭 Chrome（温柔关闭优先，避免崩溃恢复对话框）
+        # 2. 检测 Chrome 是否在运行
         try:
             result = subprocess.run(
                 ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"],
@@ -223,45 +223,53 @@ class ScraperBase:
         except Exception:
             chrome_running = False
 
-        if chrome_running:
-            print("[CDP] 关闭 Chrome...")
-            # 第一步：温柔关闭（WM_CLOSE — Chrome正常保存状态退出）
-            subprocess.run(["taskkill", "/IM", "chrome.exe"],
-                           capture_output=True, timeout=10)
-            time.sleep(2)
-            # 检查是否还在
-            try:
-                r2 = subprocess.run(
-                    ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"],
-                    capture_output=True, text=True, timeout=5
-                )
-                still_running = "chrome.exe" in r2.stdout.lower()
-            except Exception:
-                still_running = False
+        if not chrome_running:
+            # ── Chrome 未运行：直接用真 Profile 启动 ──
+            print("[CDP] Chrome 未运行，使用真实Profile启动...")
+            subprocess.Popen(
+                [chrome_exe, f"--remote-debugging-port={port}",
+                 "--remote-allow-origins=*", "--no-first-run",
+                 "--no-default-browser-check"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        else:
+            # ── Chrome 在运行：复制 Cookies 到临时 Profile，启动独立实例 ──
+            print("[CDP] Chrome 正在运行，复制登录态到临时Profile...")
+            real_profile = Path(os.path.expandvars(
+                r"%LOCALAPPDATA%\Google\Chrome\User Data"))
+            temp_profile = Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile"
 
-            if still_running:
-                # 第二步：强制关闭（加崩溃抑制flag）
-                print("[CDP] 强制关闭 Chrome...")
-                subprocess.run(["taskkill", "/F", "/IM", "chrome.exe"],
-                               capture_output=True, timeout=10)
-                time.sleep(5)
-            else:
-                print("[CDP] Chrome 已正常关闭")
+            # 清理旧临时 Profile，确保干净启动
+            if temp_profile.exists():
+                try:
+                    shutil.rmtree(str(temp_profile))
+                except Exception:
+                    pass
+            temp_profile.mkdir(parents=True, exist_ok=True)
 
-        # 3. 启动 Chrome（真Profile + 崩溃抑制备用）
-        flags = [
-            chrome_exe,
-            f"--remote-debugging-port={port}",
-            "--remote-allow-origins=*",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-session-crashed-bubble",
-            "--disable-restore-session-state",
-        ]
-        print("[CDP] 启动 Chrome（你的真实Profile）...")
-        subprocess.Popen(flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # 复制关键登录文件
+            copied = 0
+            for fname in ["Cookies", "Login Data"]:
+                src = real_profile / "Default" / fname
+                dst = temp_profile / "Default" / fname
+                if src.exists():
+                    try:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(str(src), str(dst))
+                        copied += 1
+                    except Exception:
+                        pass
+            print(f"[CDP] 已复制 {copied} 个登录文件")
 
-        # 4. 等待端口
+            subprocess.Popen(
+                [chrome_exe, f"--remote-debugging-port={port}",
+                 "--remote-allow-origins=*",
+                 f"--user-data-dir={temp_profile}",
+                 "--no-first-run", "--no-default-browser-check"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+
+        # 3. 等待端口就绪
         print(f"[CDP] 等待端口 {port}...")
         for i in range(30):
             time.sleep(1)
