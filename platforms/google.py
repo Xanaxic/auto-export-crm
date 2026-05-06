@@ -47,7 +47,7 @@ class GoogleScraper(ScraperBase):
             query = f"{keyword} {region}"
 
         log(f"[启动] 关键词: {query} | 目标: {target_count}")
-        self.start()
+        self.start(use_cdp=False)
 
         try:
             log("[行为] 模拟真实用户搜索...")
@@ -423,6 +423,17 @@ class GoogleScraper(ScraperBase):
             except Exception as e:
                 _log(f"[等待] 浏览器状态异常（可能已关闭窗口）: {e}")
                 return False
+
+            if still_challenged:
+                # _check_security_challenge 在页面不可访问时保守返回 True。
+                # 需额外检测浏览器是否被用户关闭，避免假阳性导致死循环。
+                try:
+                    if self.page.is_closed():
+                        _log("[等待] 浏览器窗口已被关闭，验证已中断")
+                        return False
+                except Exception:
+                    _log("[等待] 浏览器窗口异常，验证已中断")
+                    return False
 
             if not still_challenged:
                 # 额外确认页面已恢复正常

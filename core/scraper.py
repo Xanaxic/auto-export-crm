@@ -157,15 +157,18 @@ class ScraperBase:
         self._is_cdp = False
         self._skip_warmup = False  # 验证接管时跳过预热
 
-    def start(self):
-        """启动浏览器。CDP 模式连真实 Chrome，否则自启浏览器"""
+    def start(self, use_cdp: bool = True):
+        """启动浏览器。use_cdp=False 强制使用内置浏览器（如 Google）。
+        use_cdp=True 时检查 config 决定是否走 CDP（如 Instagram/WhatsApp）。"""
         self._playwright = sync_playwright().start()
 
-        cdp_enabled, cdp_port, chrome_path = load_cdp_config()
-        if cdp_enabled:
-            self._start_cdp(cdp_port, chrome_path)
-        else:
-            self._start_builtin()
+        if use_cdp:
+            cdp_enabled, cdp_port, chrome_path = load_cdp_config()
+            if cdp_enabled:
+                self._start_cdp(cdp_port, chrome_path)
+                return
+
+        self._start_builtin()
 
     def _start_cdp(self, port: int, chrome_path: str = ""):
         """CDP 模式：连接 Chrome。未运行则自动启动（使用用户真实Profile）"""
@@ -465,7 +468,7 @@ class ScraperBase:
         self.close()
         self.headless = False
         self._skip_warmup = True  # 验证接管时不预热
-        self.start()
+        self.start(use_cdp=self._is_cdp)
         if goto_url:
             try:
                 self.page.goto(goto_url, wait_until="domcontentloaded", timeout=30000)
@@ -489,7 +492,7 @@ class ScraperBase:
         self.close()
         self.headless = True
         self._skip_warmup = True  # 切回无头时也不预热
-        self.start()
+        self.start(use_cdp=self._is_cdp)
         if goto_url:
             try:
                 self.page.goto(goto_url, wait_until="domcontentloaded", timeout=30000)

@@ -992,6 +992,15 @@ class InstagramScraper(ScraperBase):
                 log(f"[等待] 浏览器状态异常（可能已关闭窗口）: {e}")
                 return False
 
+            # 无论 _check_security_challenge 返回什么，先检测页面是否被用户关闭
+            try:
+                if self.page.is_closed():
+                    log("[等待] 浏览器窗口已被关闭，验证已中断")
+                    return False
+            except Exception:
+                log("[等待] 浏览器窗口异常，验证已中断")
+                return False
+
             if not still_challenged:
                 # 确认页面恢复正常
                 try:
