@@ -911,11 +911,11 @@ class InstagramScraper(ScraperBase):
             if kw in body:
                 return True
 
-        # reCAPTCHA 检测
+        # reCAPTCHA 检测（排除 #recaptcha-anchor —— 永驻徽章，验证通过后仍存在会导致假阳性）
         try:
             if self.page.locator("iframe[src*='recaptcha'], iframe[src*='google.com/recaptcha']").count() > 0:
                 return True
-            if self.page.locator("#recaptcha-anchor, .recaptcha-checkbox-border, .g-recaptcha").count() > 0:
+            if self.page.locator(".recaptcha-checkbox-border, .g-recaptcha").count() > 0:
                 return True
         except Exception:
             pass

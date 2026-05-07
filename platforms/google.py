@@ -287,11 +287,32 @@ class GoogleScraper(ScraperBase):
         if any(p in url for p in challenge_url_patterns):
             return True
 
-        # 检测 reCAPTCHA 可见元素（不检查 iframe — reCAPTCHA v3 在所有页面留隐形 iframe）
+        # 如果 URL 是正常的 Google 搜索/首页，说明不在验证页上，跳过元素检测
+        # （这是关键：用户通过验证后 Google 会重定向到 /search?q=，但页面
+        #  上仍有 reCAPTCHA 徽章 #recaptcha-anchor，不能据此判定仍在验证中）
+        if "/search?q=" in url or url in ("https://www.google.com/", "https://www.google.com"):
+            # 但仍需检查页面上是否有验证弹窗叠层（极少见，但加个保险）
+            try:
+                body_text = self.page.locator("body").inner_text(timeout=3000).lower()
+                # 只检查强验证信号（"unusual traffic" 等叠层文本），不检查 reCAPTCHA 徽章
+                strong_signals = [
+                    "unusual traffic",
+                    "our systems have detected",
+                    "unusual activity",
+                    "automated requests",
+                    "异常流量",
+                ]
+                if any(kw in body_text for kw in strong_signals):
+                    return True
+            except Exception:
+                pass
+            return False
+
+        # 检测 reCAPTCHA 可见元素（排除 #recaptcha-anchor —— 那是永驻徽章，
+        # 验证通过后仍存在，会导致假阳性）
         try:
-            # 只在有可见 CAPTCHA 组件时才认为在验证中
             visible = self.page.locator(
-                "#recaptcha-anchor, .recaptcha-checkbox-border, .g-recaptcha, "
+                ".recaptcha-checkbox-border, .g-recaptcha, "
                 "iframe[src*='recaptcha'][width]:not([width='0'])"
             ).count()
             if visible > 0:
