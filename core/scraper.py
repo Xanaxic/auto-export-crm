@@ -52,22 +52,6 @@ def _parse_proxy_env(env_value: str):
     return result
 
 
-def _detect_local_proxy():
-    """检测常见本地代理端口是否可连接，返回检测到的配置"""
-    common_ports = [7890, 10808, 10809, 7897, 7891, 1080, 8118]
-    for port in common_ports:
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(0.5)
-            result = sock.connect_ex(("127.0.0.1", port))
-            sock.close()
-            if result == 0:
-                return {"server": f"http://127.0.0.1:{port}"}
-        except Exception:
-            continue
-    return None
-
-
 def load_proxy_config():
     """加载代理配置，返回 Playwright 需要的 proxy 字典，或 None"""
     if not CONFIG_PATH.exists():
@@ -107,10 +91,23 @@ def load_proxy_config():
             if parsed:
                 return parsed
 
-    # 其次检测常见本地代理端口
-    detected = _detect_local_proxy()
-    if detected:
-        return detected
+    # 其次使用增强检测：注册表 + 端口扫描
+    try:
+        from core.proxy import detect_best_proxy
+        candidates = detect_best_proxy()
+        if candidates:
+            best = candidates[0]
+            server = best["server"]
+            # detect_best_proxy 返回的可能是 "http://127.0.0.1:7890" 或 "http=127.0.0.1:7890"
+            # 统一处理
+            if "=" in server and "://" not in server:
+                # 注册表格式 "http=127.0.0.1:7890"
+                server = server.split("=", 1)[-1]
+            if "://" not in server:
+                server = f"http://{server}"
+            return {"server": server}
+    except ImportError:
+        pass
 
     return None
 

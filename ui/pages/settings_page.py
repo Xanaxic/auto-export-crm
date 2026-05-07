@@ -298,11 +298,41 @@ class SettingsPage(QWidget):
             QMessageBox.critical(self, "错误", f"保存失败: {e}")
 
     def test_proxy(self):
-        QMessageBox.information(self, "测试", "代理测试功能将在阶段四实现\n当前配置: {}://{}:{}".format(
-            self.proxy_type.currentText(),
-            self.proxy_host.text(),
-            self.proxy_port.value(),
-        ))
+        """测试代理连通性：检测所有可用代理 + 实际验证"""
+        from core.proxy import test_and_rank_proxies
+
+        self.test_proxy_btn.setEnabled(False)
+        self.test_proxy_btn.setText("检测中...")
+
+        try:
+            results = test_and_rank_proxies()
+
+            if not results:
+                QMessageBox.information(self, "代理检测",
+                    "未检测到任何本地代理。\n\n"
+                    "请确认 Clash/V2Ray 已开启「系统代理」或「允许局域网连接」。")
+                return
+
+            # 构建结果展示
+            lines = ["代理检测结果：\n"]
+            for i, r in enumerate(results[:5], 1):
+                status = "✓ 可用" if r["ok"] else "✗ 不可用"
+                latency = f" ({r['latency_ms']}ms)" if r["ok"] else ""
+                error = f" — {r['error']}" if r["error"] and not r["ok"] else ""
+                lines.append(f"{i}. {status}{latency}  {r['server']}")
+                lines.append(f"   来源: {r['source']}{error}")
+
+            if any(r["ok"] for r in results):
+                lines.append(f"\n点击「保存设置」即可使用第一个可用代理。")
+            else:
+                lines.append(f"\n所有代理不可用，请检查代理软件是否正常运行。")
+
+            QMessageBox.information(self, "代理检测", "\n".join(lines))
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"检测失败: {e}")
+        finally:
+            self.test_proxy_btn.setEnabled(True)
+            self.test_proxy_btn.setText("测试代理连通性")
 
     def refresh(self):
         pass
