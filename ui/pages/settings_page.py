@@ -100,13 +100,51 @@ class SettingsPage(QWidget):
         # ===== 话术模板 =====
         tmpl_group = QGroupBox("私信话术模板")
         tmpl_layout = QVBoxLayout(tmpl_group)
+        tmpl_layout.setSpacing(8)
+
+        # 模板选择 + 增删按钮
+        sel_row = QHBoxLayout()
+        sel_row.addWidget(QLabel("选择模板:"))
+        self.tmpl_combo = QComboBox()
+        self.tmpl_combo.setMinimumWidth(200)
+        self.tmpl_combo.currentIndexChanged.connect(self._on_template_selected)
+        sel_row.addWidget(self.tmpl_combo, stretch=1)
+        self.add_tmpl_btn = QPushButton("+ 新增")
+        self.add_tmpl_btn.clicked.connect(self._add_template)
+        sel_row.addWidget(self.add_tmpl_btn)
+        self.del_tmpl_btn = QPushButton("删除")
+        self.del_tmpl_btn.clicked.connect(self._delete_template)
+        sel_row.addWidget(self.del_tmpl_btn)
+        tmpl_layout.addLayout(sel_row)
+
+        # 模板名称
+        name_row = QHBoxLayout()
+        name_row.addWidget(QLabel("名称:"))
+        self.tmpl_name = QLineEdit()
+        self.tmpl_name.setPlaceholderText("如：英文标准问候")
+        name_row.addWidget(self.tmpl_name)
+        tmpl_layout.addLayout(name_row)
+
+        # 模板内容
         self.tmpl_text = QTextEdit()
         self.tmpl_text.setPlaceholderText("可用变量: {name} {platform} {keyword} {country}")
-        self.tmpl_text.setMinimumHeight(180)
-        self.tmpl_text.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-        )
+        self.tmpl_text.setMinimumHeight(150)
         tmpl_layout.addWidget(self.tmpl_text)
+
+        # 变量提示
+        var_hint = QLabel("变量：{name}=客户名称  {platform}=平台  {keyword}=关键词  {country}=国家")
+        var_hint.setStyleSheet("color: #888; font-size: 12px;")
+        tmpl_layout.addWidget(var_hint)
+
+        # 保存模板按钮
+        save_tmpl_row = QHBoxLayout()
+        self.save_tmpl_btn = QPushButton("保存此模板")
+        self.save_tmpl_btn.setObjectName("primary_btn")
+        self.save_tmpl_btn.clicked.connect(self._save_template)
+        save_tmpl_row.addStretch()
+        save_tmpl_row.addWidget(self.save_tmpl_btn)
+        tmpl_layout.addLayout(save_tmpl_row)
+
         layout.addWidget(tmpl_group)
 
         # 保存按钮
@@ -148,11 +186,89 @@ class SettingsPage(QWidget):
             tmpl_path = CONFIG_DIR / "templates.json"
             if tmpl_path.exists():
                 with open(tmpl_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if data.get("templates"):
-                    self.tmpl_text.setPlainText(data["templates"][0]["content"])
+                    self._templates_data = json.load(f)
+                self._templates = self._templates_data.get("templates", [])
+            else:
+                self._templates = []
+            self._refresh_template_combo()
         except Exception as e:
             QMessageBox.warning(self, "警告", f"读取配置失败: {e}")
+
+    # ── 模板管理方法 ──
+
+    def _refresh_template_combo(self):
+        self.tmpl_combo.blockSignals(True)
+        self.tmpl_combo.clear()
+        for t in self._templates:
+            self.tmpl_combo.addItem(t["name"], t)
+        self.tmpl_combo.blockSignals(False)
+        if self._templates:
+            self.tmpl_combo.setCurrentIndex(0)
+            self._on_template_selected(0)
+        else:
+            self.tmpl_name.clear()
+            self.tmpl_text.clear()
+
+    def _on_template_selected(self, idx):
+        if idx < 0 or idx >= len(self._templates):
+            return
+        t = self._templates[idx]
+        self.tmpl_name.setText(t.get("name", ""))
+        self.tmpl_text.setPlainText(t.get("content", ""))
+
+    def _add_template(self):
+        new_id = f"custom_{len(self._templates) + 1}"
+        self._templates.append({
+            "id": new_id,
+            "name": "新模板",
+            "lang": "en",
+            "content": "Hi {name}, we are a car export company from China.",
+        })
+        self._refresh_template_combo()
+        self.tmpl_combo.setCurrentIndex(len(self._templates) - 1)
+        self.tmpl_name.setFocus()
+        self.tmpl_name.selectAll()
+
+    def _delete_template(self):
+        idx = self.tmpl_combo.currentIndex()
+        if idx < 0:
+            return
+        name = self._templates[idx]["name"]
+        reply = QMessageBox.question(
+            self, "确认删除", f'确定删除模板 "{name}" 吗？',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            del self._templates[idx]
+            self._save_templates_to_file()
+            self._refresh_template_combo()
+
+    def _save_template(self):
+        idx = self.tmpl_combo.currentIndex()
+        if idx < 0:
+            return
+        name = self.tmpl_name.text().strip()
+        content = self.tmpl_text.toPlainText().strip()
+        if not name:
+            QMessageBox.warning(self, "提示", "请输入模板名称")
+            return
+        if not content:
+            QMessageBox.warning(self, "提示", "请输入模板内容")
+            return
+        self._templates[idx]["name"] = name
+        self._templates[idx]["content"] = content
+        self._save_templates_to_file()
+        self._refresh_template_combo()
+        QMessageBox.information(self, "已保存", f'模板 "{name}" 已保存')
+
+    def _save_templates_to_file(self):
+        tmpl_path = CONFIG_DIR / "templates.json"
+        with open(tmpl_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "templates": self._templates,
+                "variables": ["{name}", "{platform}", "{keyword}", "{country}"]
+            }, f, ensure_ascii=False, indent=2)
 
     def save_settings(self):
         try:

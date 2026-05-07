@@ -78,3 +78,23 @@ class OutreachLogger:
         )
         conn.commit()
         conn.close()
+
+    @staticmethod
+    def get_recent(limit: int = 50):
+        conn = get_connection()
+        rows = conn.execute(
+            """SELECT ol.*, l.name as lead_name, l.contact as lead_contact
+               FROM outreach_logs ol
+               LEFT JOIN leads l ON ol.lead_id = l.id
+               ORDER BY ol.sent_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        conn.close()
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def count_all() -> int:
+        conn = get_connection()
+        row = conn.execute("SELECT COUNT(*) FROM outreach_logs").fetchone()
+        conn.close()
+        return row[0] if row else 0
