@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 from core.database import LeadManager
+from ui.outreach_dialog import OutreachDialog
 
 # 状态映射：中文显示 <-> 英文存储
 STATUS_MAP = {
@@ -55,6 +56,10 @@ class LeadsPage(QWidget):
 
         # 操作按钮
         action_row = QHBoxLayout()
+        self.outreach_btn = QPushButton("💬 发送私信")
+        self.outreach_btn.setObjectName("primary_btn")
+        self.outreach_btn.clicked.connect(self.open_outreach_dialog)
+        action_row.addWidget(self.outreach_btn)
         self.export_btn = QPushButton("导出 Excel")
         self.export_btn.clicked.connect(self.export_excel)
         action_row.addWidget(self.export_btn)
@@ -214,6 +219,31 @@ class LeadsPage(QWidget):
         lead_id = int(item.data(Qt.ItemDataRole.UserRole))
         LeadManager.update_status(lead_id, status)
         self.load_data()
+
+    def open_outreach_dialog(self):
+        """打开触达对话框：选中客户 → 选模板 → 生成消息 → 复制并记录"""
+        selected_rows = sorted(set(idx.row() for idx in self.table.selectedIndexes()))
+        if not selected_rows:
+            QMessageBox.information(self, "提示", "请先在表格中选择要触达的客户（可多选）")
+            return
+
+        leads = []
+        for row in selected_rows:
+            item = self.table.item(row, 0)
+            if item is None:
+                continue
+            lead_id = int(item.data(Qt.ItemDataRole.UserRole))
+            leads.append({
+                "id": lead_id,
+                "name": self.table.item(row, 1).text() if self.table.item(row, 1) else "",
+                "platform": self.table.item(row, 2).text() if self.table.item(row, 2) else "",
+                "contact": self.table.item(row, 3).text() if self.table.item(row, 3) else "",
+                "country": self.table.item(row, 4).text() if self.table.item(row, 4) else "",
+                "keyword": self.table.item(row, 5).text() if self.table.item(row, 5) else "",
+            })
+
+        dialog = OutreachDialog(leads, parent=self)
+        dialog.exec()
 
     def export_excel(self):
         try:
