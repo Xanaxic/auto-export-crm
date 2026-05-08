@@ -309,7 +309,9 @@ class InstagramScraper(ScraperBase):
             log("[登录] 正在验证保存的登录态...")
             try:
                 self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
-                self.random_delay(3, 5)
+                self.random_delay(2, 3)
+                self._wait_for_redirect(3)
+                self.random_delay(1, 2)
                 if self._is_truly_logged_in():
                     log("[登录] ✓ 登录态有效，已自动恢复")
                     self._logged_in = True
@@ -341,7 +343,10 @@ class InstagramScraper(ScraperBase):
             if "instagram.com" not in current_url:
                 log("[登录] 当前不在 Instagram，正在打开...")
                 self.page.goto(self._login_url, wait_until="domcontentloaded", timeout=30000)
-                self.random_delay(3, 5)
+                # 等待 Instagram 完成重定向（未登录时 → /accounts/login/）
+                self.random_delay(2, 3)
+                self._wait_for_redirect(3)
+                self.random_delay(1, 2)
 
             # 检测是否已登录
             if self._is_truly_logged_in():
@@ -411,6 +416,19 @@ class InstagramScraper(ScraperBase):
         # 等待登录完成
         return self._wait_for_login(log, stop_check)
 
+    def _wait_for_redirect(self, max_sec: int = 5) -> None:
+        """等待页面 URL 稳定（Instagram 重定向完成）"""
+        prev_url = self.page.url
+        for _ in range(max_sec):
+            time.sleep(1)
+            try:
+                cur_url = self.page.url
+                if cur_url == prev_url:
+                    return  # URL 已稳定
+                prev_url = cur_url
+            except Exception:
+                return
+
     def _is_logged_in(self) -> bool:
         """检测当前是否已登录 Instagram"""
         try:
@@ -443,13 +461,20 @@ class InstagramScraper(ScraperBase):
             return False
 
     def _is_truly_logged_in(self) -> bool:
-        """硬验证：软检测 + URL 检查，避免假阳性"""
+        """硬验证：软检测 + URL 检查 + 页面内容验证，避免假阳性"""
         if not self._is_logged_in():
             return False
-        # 关键：如果在 /accounts/ 路径上，一定是登录/注册页
         url = self.page.url.lower()
+        # 如果在 /accounts/ 路径上，一定是登录/注册页
         if "/accounts/" in url:
             return False
+        # 如果 URL 只是 Instagram 根域名（未登录时重定向尚未完成），
+        # 必须验证页面有实际已登录内容（feed）才算数
+        url_path = url.replace("https://www.instagram.com", "").replace("https://instagram.com", "")
+        if url_path in ("", "/"):
+            # 裸根域名，检查是否有 feed 内容
+            if self.page.locator("article, div[role='feed']").count() == 0:
+                return False
         return True
 
     def _wait_for_login(
