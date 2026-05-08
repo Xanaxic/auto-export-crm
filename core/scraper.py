@@ -179,7 +179,7 @@ class ScraperBase:
             self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
             print("[CDP] ✓ 已连接到 Chrome")
         except Exception:
-            print("[CDP] Chrome 未运行，自动启动（使用你的真实Profile）...")
+            print("[CDP] Chrome 未连接，自动启动独立实例...")
             self._launch_chrome_cdp(port, chrome_path)
             self._browser = self._playwright.chromium.connect_over_cdp(cdp_url)
             print("[CDP] ✓ Chrome 已自动启动并连接")
@@ -203,7 +203,7 @@ class ScraperBase:
         self.random_delay(1, 3)
 
     def _launch_chrome_cdp(self, port: int, chrome_path: str = ""):
-        """智能启动Chrome：未运行→用真Profile；已运行→复制Cookies到临时Profile启动独立实例"""
+        """统一用独立临时Profile启动Chrome，确保 --remote-debugging-port 不被已有进程吞掉"""
         import subprocess
         import shutil
 
@@ -213,65 +213,43 @@ class ScraperBase:
             raise Exception("找不到 Chrome，请在 settings.yaml 的 chrome_path 手动指定")
         print(f"[CDP] Chrome: {chrome_exe}")
 
-        # 2. 检测 Chrome 是否在运行
-        try:
-            result = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"],
-                capture_output=True, text=True, timeout=5
-            )
-            chrome_running = "chrome.exe" in result.stdout.lower()
-        except Exception:
-            chrome_running = False
+        # 2. 统一使用临时 Profile，避免与已有 Chrome 进程冲突
+        temp_profile = Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile"
+        is_new_profile = not temp_profile.exists()
+        temp_profile.mkdir(parents=True, exist_ok=True)
 
-        if not chrome_running:
-            # ── Chrome 未运行：直接用真 Profile 启动 ──
-            print("[CDP] Chrome 未运行，使用真实Profile启动...")
-            subprocess.Popen(
-                [chrome_exe, f"--remote-debugging-port={port}",
-                 "--remote-allow-origins=*", "--no-first-run",
-                 "--no-default-browser-check"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
+        if is_new_profile:
+            # 首次创建：从真实 Chrome 复制登录数据（含 Cookie 加密密钥 Local State）
+            real_profile = Path(os.path.expandvars(
+                r"%LOCALAPPDATA%\\Google\\Chrome\\User Data"))
+            print("[CDP] 首次创建临时Profile，从真实Chrome复制登录数据...")
+            copied = 0
+            files_to_copy = [
+                ("Default/Cookies", "Default/Cookies"),
+                ("Default/Login Data", "Default/Login Data"),
+                ("Local State", "Local State"),
+            ]
+            for src_rel, dst_rel in files_to_copy:
+                src = real_profile / src_rel
+                dst = temp_profile / dst_rel
+                if src.exists():
+                    try:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(str(src), str(dst))
+                        copied += 1
+                    except Exception:
+                        pass
+            print(f"[CDP] 已复制 {copied} 个文件")
         else:
-            # ── Chrome 在运行：使用独立临时 Profile 避免与已有进程冲突 ──
-            print("[CDP] Chrome 正在运行，使用临时Profile启动独立实例...")
-            temp_profile = Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile"
+            print("[CDP] 复用已有临时Profile（保留上次登录态）")
 
-            is_new_profile = not temp_profile.exists()
-            temp_profile.mkdir(parents=True, exist_ok=True)
-
-            if is_new_profile:
-                # 首次创建：从真实 Chrome 复制登录文件（含 Cookie 加密密钥 Local State）
-                real_profile = Path(os.path.expandvars(
-                    r"%LOCALAPPDATA%\\Google\\Chrome\\User Data"))
-                print("[CDP] 首次创建临时Profile，从真实Chrome复制登录数据...")
-                copied = 0
-                files_to_copy = [
-                    ("Default/Cookies", "Default/Cookies"),
-                    ("Default/Login Data", "Default/Login Data"),
-                    ("Local State", "Local State"),  # Cookie 加密密钥
-                ]
-                for src_rel, dst_rel in files_to_copy:
-                    src = real_profile / src_rel
-                    dst = temp_profile / dst_rel
-                    if src.exists():
-                        try:
-                            dst.parent.mkdir(parents=True, exist_ok=True)
-                            shutil.copy2(str(src), str(dst))
-                            copied += 1
-                        except Exception:
-                            pass
-                print(f"[CDP] 已复制 {copied} 个文件")
-            else:
-                print("[CDP] 复用已有临时Profile（保留上次登录态）")
-
-            subprocess.Popen(
-                [chrome_exe, f"--remote-debugging-port={port}",
-                 "--remote-allow-origins=*",
-                 f"--user-data-dir={temp_profile}",
-                 "--no-first-run", "--no-default-browser-check"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
+        subprocess.Popen(
+            [chrome_exe, f"--remote-debugging-port={port}",
+             "--remote-allow-origins=*",
+             f"--user-data-dir={temp_profile}",
+             "--no-first-run", "--no-default-browser-check"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
 
         # 3. 等待端口就绪
         print(f"[CDP] 等待端口 {port}...")
