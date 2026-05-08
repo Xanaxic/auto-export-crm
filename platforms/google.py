@@ -287,14 +287,17 @@ class GoogleScraper(ScraperBase):
         if any(p in url for p in challenge_url_patterns):
             return True
 
-        # 如果 URL 是正常的 Google 搜索/首页，说明不在验证页上，跳过元素检测
-        # （这是关键：用户通过验证后 Google 会重定向到 /search?q=，但页面
-        #  上仍有 reCAPTCHA 徽章 #recaptcha-anchor，不能据此判定仍在验证中）
-        if "/search?q=" in url or url in ("https://www.google.com/", "https://www.google.com"):
-            # 但仍需检查页面上是否有验证弹窗叠层（极少见，但加个保险）
+        # ── 快速出口：URL 是正常的 Google 搜索/首页 → 大概率已通过验证 ──
+        # 用更宽泛的匹配覆盖 Google 搜索的各种 URL 变体
+        is_normal_google = (
+            "/search?" in url           # /search?q=, /search?tbm=, 等
+            or "/webhp?" in url         # Google 备选搜索入口
+            or url.rstrip("/") in ("https://www.google.com", "https://google.com")
+        )
+        if is_normal_google:
+            # 页面可能是正常搜索页，但仍需检查是否有异常流量叠层
             try:
                 body_text = self.page.locator("body").inner_text(timeout=3000).lower()
-                # 只检查强验证信号（"unusual traffic" 等叠层文本），不检查 reCAPTCHA 徽章
                 strong_signals = [
                     "unusual traffic",
                     "our systems have detected",
@@ -308,8 +311,35 @@ class GoogleScraper(ScraperBase):
                 pass
             return False
 
-        # 检测 reCAPTCHA 可见元素（排除 #recaptcha-anchor —— 那是永驻徽章，
-        # 验证通过后仍存在，会导致假阳性）
+        # ── 如果 URL 不在已知挑战 URL 中，且在 google.com 上 → 宽松处理 ──
+        if "google.com" in url and not any(p in url for p in challenge_url_patterns):
+            # 不在此处立即返回 False，而是只检查可见的验证 UI 元素
+            # 避免在过渡页（验证完成后的跳转中）误判
+            try:
+                visible_challenge = self.page.locator(
+                    ".recaptcha-checkbox-border, .g-recaptcha, "
+                    "iframe[src*='recaptcha'][width]:not([width='0']), "
+                    "#captcha-form, [data-captcha]"
+                ).count()
+                if visible_challenge > 0:
+                    return True
+            except Exception:
+                pass
+
+            # 检查标题是否为已知挑战页标题
+            try:
+                title = self.page.title().lower()
+                challenge_titles = ["sorry", "verify you're human", "captcha", "before you continue"]
+                if any(kw in title for kw in challenge_titles):
+                    return True
+            except Exception:
+                pass
+
+            # URL 是 google.com 但没有可见验证元素 → 视为安全
+            return False
+
+        # ── 非 google.com 页面 → 检查可见 reCAPTCHA 元素 ──
+        # （排除 #recaptcha-anchor —— 永驻徽章，验证通过后仍存在）
         try:
             visible = self.page.locator(
                 ".recaptcha-checkbox-border, .g-recaptcha, "
@@ -320,7 +350,7 @@ class GoogleScraper(ScraperBase):
         except Exception:
             pass
 
-        # 页面文本和标题检测
+        # 页面文本和标题检测（仅在非 google.com 页面使用宽泛关键词）
         try:
             body_text = self.page.locator("body").inner_text(timeout=5000).lower()
             title = self.page.title().lower()
@@ -341,7 +371,6 @@ class GoogleScraper(ScraperBase):
                 "异常流量",
                 "人机验证",
                 "automated requests",
-                "robots",
             ]
             if any(kw in body_text for kw in challenge_keywords):
                 return True
@@ -397,7 +426,7 @@ class GoogleScraper(ScraperBase):
         _log("[恢复] 验证已通过，正在切回无头模式...")
 
         # 记录当前页面 URL（无头重启后需恢复）
-        need_research = "google.com/search?q=" not in self.page.url.lower()
+        need_research = "/search?" not in self.page.url.lower()
         current_url = self.page.url
 
         # 关闭有界面窗口，切回无头模式
@@ -438,16 +467,33 @@ class GoogleScraper(ScraperBase):
 
             time.sleep(3)
 
+            # ── 先做页面存活检测（比 is_closed() 更可靠） ──
+            page_dead = False
+            try:
+                # 简单 JS 求值，页面/浏览器关闭后立即抛异常
+                self.page.evaluate("1")
+            except Exception:
+                page_dead = True
+
+            if page_dead:
+                try:
+                    if self.page.is_closed():
+                        _log("[等待] 浏览器窗口已被关闭，验证已中断")
+                    else:
+                        _log("[等待] 页面无响应（可能已被关闭），验证已中断")
+                except Exception:
+                    _log("[等待] 浏览器状态异常，验证已中断")
+                return False
+
             # 检测验证是否已消失
             try:
                 still_challenged = self._check_security_challenge()
             except Exception as e:
-                _log(f"[等待] 浏览器状态异常（可能已关闭窗口）: {e}")
+                _log(f"[等待] 检测异常（可能已关闭窗口）: {e}")
                 return False
 
             if still_challenged:
-                # _check_security_challenge 在页面不可访问时保守返回 True。
-                # 需额外检测浏览器是否被用户关闭，避免假阳性导致死循环。
+                # 二次确认：is_closed() 兜底
                 try:
                     if self.page.is_closed():
                         _log("[等待] 浏览器窗口已被关闭，验证已中断")
@@ -460,8 +506,10 @@ class GoogleScraper(ScraperBase):
                 # 额外确认页面已恢复正常
                 try:
                     url = self.page.url.lower()
-                    # 如果 URL 是搜索结果页或正常 Google 页面
-                    if "/search?q=" in url or url in ["https://www.google.com", "https://www.google.com/"]:
+                    # URL 是搜索结果页或正常 Google 页面
+                    if "/search?" in url or url.rstrip("/") in [
+                        "https://www.google.com", "https://google.com"
+                    ]:
                         self.random_delay(2, 3)
                         return True
                     # 或者页面上有搜索结果元素
