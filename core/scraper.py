@@ -203,43 +203,96 @@ class ScraperBase:
         self.random_delay(1, 3)
 
     def _launch_chrome_cdp(self, port: int, chrome_path: str = ""):
-        """统一用独立临时Profile启动Chrome，确保 --remote-debugging-port 不被已有进程吞掉"""
-        import subprocess
-        import shutil
-
-        # 1. 找到 Chrome
+        """启动 Chrome CDP。策略：优先真实 Profile（日常指纹），
+        检测到 Chrome 进程冲突时退回临时 Profile（深拷贝数据保留指纹）。"""
         chrome_exe = self._find_chrome_exe(chrome_path)
         if not chrome_exe:
             raise Exception("找不到 Chrome，请在 settings.yaml 的 chrome_path 手动指定")
         print(f"[CDP] Chrome: {chrome_exe}")
 
-        # 2. 统一使用临时 Profile，避免与已有 Chrome 进程冲突
+        # ── 策略 1：真实 Profile ──
+        if self._try_launch_real_profile(chrome_exe, port):
+            return
+
+        # ── 策略 2：临时 Profile（深拷贝） ──
+        print("[CDP] 切换到临时 Profile 模式...")
+        self._launch_temp_profile(chrome_exe, port)
+
+    # ── 策略 1：真实 Profile ────────────────────────────────────
+
+    def _try_launch_real_profile(self, chrome_exe: str, port: int) -> bool:
+        """用真实 Chrome Profile 启动浏览器（完整指纹：扩展/历史/偏好全在）。
+        返回 True 表示端口就绪；返回 False 表示被已有 Chrome 进程吞掉。"""
+        import subprocess
+
+        real_profile = Path(os.path.expandvars(
+            r"%LOCALAPPDATA%\\Google\\Chrome\\User Data"))
+
+        # 检测真实 Profile 是否被运行的 Chrome 锁定
+        if self._is_profile_locked(real_profile):
+            print("[CDP] Chrome 正在运行（Profile 锁定），跳过真实 Profile")
+            return False
+
+        print("[CDP] 使用真实 Profile 启动 Chrome...")
+        proc = subprocess.Popen(
+            [chrome_exe, f"--remote-debugging-port={port}",
+             "--remote-allow-origins=*",
+             "--no-first-run", "--no-default-browser-check"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+        # 短期等待：如果 Chrome 被已有进程吞掉，端口永远不会就绪
+        print(f"[CDP] 等待端口 {port}（最多 8 秒）...")
+        for i in range(10):
+            time.sleep(0.8)
+            if self._port_ready(port):
+                print(f"[CDP] ✓ 端口 {port} 就绪（真实 Profile，{int((i+1)*0.8)}s）")
+                return True
+
+        # 端口未就绪 → 进程被后台 Chrome 吞掉了
+        print("[CDP] 端口未就绪（进程被后台 Chrome 吞掉）")
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            pass
+        return False
+
+    def _is_profile_locked(self, profile_path: Path) -> bool:
+        """检测 Chrome Profile 是否被正在运行的 Chrome 进程锁定"""
+        # 方法 1：SingletonLock 文件（Chrome 全局互斥锁）
+        lock_file = profile_path / "SingletonLock"
+        if lock_file.exists():
+            return True
+
+        # 方法 2：Cookies 数据库排他锁（Chrome 运行时锁定 SQLite）
+        cookies_db = profile_path / "Default" / "Cookies"
+        if cookies_db.exists():
+            try:
+                import sqlite3
+                conn = sqlite3.connect(str(cookies_db))
+                conn.close()
+            except Exception:
+                return True
+
+        return False
+
+    # ── 策略 2：临时 Profile（深拷贝） ──────────────────────────
+
+    def _launch_temp_profile(self, chrome_exe: str, port: int):
+        """用临时 Profile 启动 Chrome，深拷贝数据保留真实浏览器指纹"""
+        import subprocess
+        import shutil
+
         temp_profile = Path(os.environ.get("TEMP", ".")) / "chrome_cdp_profile"
-        is_new_profile = not temp_profile.exists()
+        is_new = not (temp_profile / "Default").exists()
         temp_profile.mkdir(parents=True, exist_ok=True)
 
-        if is_new_profile:
-            # 首次创建：从真实 Chrome 复制登录数据（含 Cookie 加密密钥 Local State）
+        if is_new:
             real_profile = Path(os.path.expandvars(
                 r"%LOCALAPPDATA%\\Google\\Chrome\\User Data"))
-            print("[CDP] 首次创建临时Profile，从真实Chrome复制登录数据...")
-            copied = 0
-            files_to_copy = [
-                ("Default/Cookies", "Default/Cookies"),
-                ("Default/Login Data", "Default/Login Data"),
-                ("Local State", "Local State"),
-            ]
-            for src_rel, dst_rel in files_to_copy:
-                src = real_profile / src_rel
-                dst = temp_profile / dst_rel
-                if src.exists():
-                    try:
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(str(src), str(dst))
-                        copied += 1
-                    except Exception:
-                        pass
-            print(f"[CDP] 已复制 {copied} 个文件")
+            print("[CDP] 首次创建临时Profile，深拷贝真实Chrome数据...")
+            self._deep_copy_profile(real_profile, temp_profile)
         else:
             print("[CDP] 复用已有临时Profile（保留上次登录态）")
 
@@ -251,18 +304,86 @@ class ScraperBase:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
-        # 3. 等待端口就绪
         print(f"[CDP] 等待端口 {port}...")
         for i in range(30):
             time.sleep(1)
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(0.5)
-            result = sock.connect_ex(("127.0.0.1", port))
-            sock.close()
-            if result == 0:
-                print(f"[CDP] ✓ 端口 {port} 就绪（{i+1}s）")
+            if self._port_ready(port):
+                print(f"[CDP] ✓ 端口 {port} 就绪（临时Profile，{i+1}s）")
                 return
         raise Exception(f"端口 {port} 超时未就绪（30s）")
+
+    def _deep_copy_profile(self, src: Path, dst: Path):
+        """深拷贝 Chrome Profile 数据：不只是 Cookies，而是完整指纹
+        （Preferences / History / Web Data / 扩展数据 / Local Storage 等）"""
+        import shutil
+
+        # 核心文件（必须）
+        critical_files = [
+            "Local State",
+            "Default/Preferences",
+            "Default/Bookmarks",
+            "Default/Cookies",
+            "Default/Login Data",
+            "Default/Web Data",
+            "Default/History",
+            "Default/Favicons",
+            "Default/Shortcuts",
+            "Default/Top Sites",
+        ]
+
+        # 浏览器指纹目录（扩展设置、站点存储等）
+        fingerprint_dirs = [
+            "Default/Local Storage",
+            "Default/Session Storage",
+            "Default/Extension Rules",
+            "Default/Extension State",
+            "Default/Local Extension Settings",
+            "Default/Managed Extension Settings",
+            "Default/Sync Extension Settings",
+        ]
+
+        copied = 0
+        failed = 0
+
+        for rel in critical_files:
+            s = src / rel
+            d = dst / rel
+            if s.exists():
+                try:
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(str(s), str(d))
+                    copied += 1
+                except Exception:
+                    failed += 1
+
+        for rel in fingerprint_dirs:
+            s_dir = src / rel
+            if s_dir.is_dir():
+                d_dir = dst / rel
+                try:
+                    d_dir.mkdir(parents=True, exist_ok=True)
+                    for item in s_dir.iterdir():
+                        try:
+                            dest = d_dir / item.name
+                            if item.is_file():
+                                shutil.copy2(str(item), str(dest))
+                            elif item.is_dir():
+                                shutil.copytree(str(item), str(dest), dirs_exist_ok=True)
+                        except Exception:
+                            pass
+                    copied += 1
+                except Exception:
+                    failed += 1
+
+        print(f"[CDP] Profile 深拷贝完成: {copied} 项成功, {failed} 项跳过（可忽略）")
+
+    def _port_ready(self, port: int) -> bool:
+        """检测 TCP 端口是否正在监听"""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(0.3)
+        result = sock.connect_ex(("127.0.0.1", port))
+        sock.close()
+        return result == 0
 
     @staticmethod
     def _find_chrome_exe(preferred: str = "") -> str:

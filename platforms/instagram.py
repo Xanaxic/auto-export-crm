@@ -372,16 +372,20 @@ class InstagramScraper(ScraperBase):
                         pass
                 log("[登录] 验证超时或未完成")
 
-            # 未登录 → 引导用户
+            # 未登录 → 等待用户在浏览器中手动登录
             log("")
             log("╔═══════════════════════════════════════════════╗")
             log("║     Instagram 未登录                            ║")
             log("║                                                ║")
             log("║   请在 Chrome 浏览器中手动登录 Instagram          ║")
-            log("║   登录完成后，点击软件的「停止」再「开始采集」      ║")
+            log("║   登录成功后会自动继续采集                       ║")
             log("╚═══════════════════════════════════════════════╝")
             log("")
-            return False
+            if not self._wait_for_login_cdp(log, stop_check):
+                return False
+            log("[登录] ✓ 登录成功！")
+            self._logged_in = True
+            return True
 
         except Exception as e:
             err = str(e)
@@ -523,6 +527,126 @@ class InstagramScraper(ScraperBase):
 
         log("[超时] 登录等待超时")
         return False
+
+    def _wait_for_login_cdp(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+        timeout_sec: int = 300,
+    ) -> bool:
+        """CDP 模式：等待用户在浏览器中手动登录（不保存 state 文件）。
+        检测到验证时立刻醒目提示；登录成功后做会话预热。"""
+        log(f"[等待] 最多等待 {timeout_sec} 秒完成登录...")
+        start = time.time()
+        last_notify = 0
+        challenge_seen = False  # 第一次看到验证页时立刻弹醒目提示
+
+        while time.time() - start < timeout_sec:
+            if stop_check():
+                log("[等待] 用户取消任务")
+                return False
+
+            time.sleep(3)
+
+            try:
+                current_url = self.page.url.lower()
+
+                # ── 安全验证页（图片验证等） ──
+                if "/challenge/" in current_url or "checkpoint" in current_url:
+                    if not challenge_seen:
+                        log("")
+                        log("╔═══════════════════════════════════════════════╗")
+                        log("║     ⚠ 检测到安全验证                           ║")
+                        log("║                                                ║")
+                        log("║   请在 Chrome 浏览器中完成图片验证               ║")
+                        log("║   （选择正确图片后点击确认，可能需要多轮）        ║")
+                        log("╚═══════════════════════════════════════════════╝")
+                        log("")
+                        challenge_seen = True
+                    elapsed = int(time.time() - start)
+                    if elapsed - last_notify >= 15:
+                        log(f"[等待] 仍在等待完成验证... 剩余 {timeout_sec - elapsed} 秒")
+                        last_notify = elapsed
+                    continue
+
+                # ── 检测登录成功 ──
+                if self._is_truly_logged_in():
+                    log("[登录] ✓ 验证通过！正在初始化会话...")
+                    if self._session_warmup_cdp(log, stop_check):
+                        return True
+                    # 预热期间会话失效 → 回到等待循环，让用户重新登录
+                    log("[登录] 会话初始化失败，请重新登录...")
+                    challenge_seen = False
+                    continue
+
+            except Exception as e:
+                log(f"[等待] 浏览器状态异常（可能已关闭）: {e}")
+                return False
+
+            elapsed = int(time.time() - start)
+            if elapsed - last_notify >= 20:
+                remaining = timeout_sec - elapsed
+                log(f"[等待] 仍在等待登录... 剩余 {remaining} 秒")
+                last_notify = elapsed
+
+        log("[超时] 登录等待超时")
+        return False
+
+    def _session_warmup_cdp(
+        self,
+        log: Callable[[str], None],
+        stop_check: Callable[[], bool],
+        warmup_sec: int = 30,
+    ) -> bool:
+        """CDP 模式：登录后在 Instagram 首页自然浏览，建立会话信任。
+        Instagram 对新登录的会话非常敏感，直接跳到 hashtag 容易触发重新验证。
+        返回 True 表示会话稳定可继续，False 表示预热期间会话失效。"""
+        try:
+            # 确保在 Instagram 首页
+            current_url = self.page.url.lower()
+            if "instagram.com" not in current_url:
+                self.page.goto("https://www.instagram.com/",
+                               wait_until="domcontentloaded", timeout=30000)
+            self.random_delay(1, 2)
+
+            # 关弹窗（"保存登录信息"、"打开通知"等）
+            self._dismiss_popups()
+
+            log(f"[预热] 在首页浏览 {warmup_sec} 秒建立会话信任...")
+            t0 = time.time()
+
+            while time.time() - t0 < warmup_sec:
+                if stop_check():
+                    return False
+
+                try:
+                    # 模拟自然滚动（看帖）
+                    scroll = random.randint(200, 500)
+                    self.page.evaluate(f"window.scrollBy(0, {scroll})")
+                except Exception:
+                    pass
+
+                time.sleep(random.uniform(1.5, 3.5))
+
+                # 偶尔回滚（像在仔细看某个帖子）
+                if random.random() < 0.3:
+                    try:
+                        self.page.evaluate(
+                            f"window.scrollBy(0, -{random.randint(80, 250)})")
+                    except Exception:
+                        pass
+
+            # 验证会话仍然有效
+            self.random_delay(1, 2)
+            if not self._is_truly_logged_in():
+                log("[预热] ⚠ 会话在预热期间失效（Instagram 可能已登出）")
+                return False
+
+            log(f"[预热] ✓ 会话初始化完成")
+            return True
+        except Exception as e:
+            log(f"[预热] 出错（可忽略，不影响采集）: {e}")
+            return True  # 小错不挡路
 
     def _save_login_state(self):
         """保存当前登录态（Cookies + LocalStorage）到文件"""
