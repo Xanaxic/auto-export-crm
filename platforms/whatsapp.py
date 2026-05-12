@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 from typing import List, Dict, Callable, Optional
 
-from platforms.google import GoogleScraper
+from core.scraper import ScraperBase
+from core.google_search import GoogleSearchMixin
 from core.database import LeadManager
 
 
@@ -50,16 +51,16 @@ WA_CONTEXT_PHONE = re.compile(
 )
 
 
-class WhatsAppScraper(GoogleScraper):
+class WhatsAppScraper(ScraperBase, GoogleSearchMixin):
     """
     WhatsApp 采集器
-    继承 GoogleScraper 复用 Google 搜索交互（_perform_search, _go_to_next_page,
-    _handle_challenge, _check_security_challenge 等），
-    覆盖 search() 和提取逻辑，专注 WhatsApp 数据。
+    通过 Google 搜索发现公开的 WhatsApp 号码和群邀请链接。
+    继承 ScraperBase（CDP 浏览器） + GoogleSearchMixin（Google 搜索交互）。
     """
 
     def __init__(self, headless: bool = True):
-        super().__init__(headless=headless)
+        ScraperBase.__init__(self, headless=headless)
+        self._init_google_mixin()
 
     # ── 查询生成 ───────────────────────────────────────
     def _generate_whatsapp_queries(
