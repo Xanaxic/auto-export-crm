@@ -6,3 +6,11 @@ PyYAML>=6.0.1
 openpyxl>=3.1.2
 pandas>=2.0.0
 pyinstaller>=6.0.0
+# Scrapling 采集引擎
+scrapling>=0.4.8
+curl_cffi>=0.7.0
+patchright>=1.48.0
+browserforge>=1.2.0
+msgspec>=0.18.0
+protego>=0.3.0
+anyio>=4.0

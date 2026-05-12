@@ -5,9 +5,9 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from core.database import JobManager, LeadManager
-from platforms.google import GoogleScraper
 from platforms.instagram import InstagramScraper
 from platforms.whatsapp import WhatsAppScraper
+from platforms.alibaba1688 import Scraper1688
 from ui.pages.instagram_page import InstagramPage
 from ui.pages.whatsapp_page import WhatsAppPage
 
@@ -26,21 +26,103 @@ class ScrapeWorker(QThread):
         self._is_running = True
 
     def run(self):
-        self.log_signal.emit(f"[任务开始] 平台: {self.platform} | 关键词: {self.keyword}")
+        self.log_signal.emit(f"[Task] Platform: {self.platform} | Keyword: {self.keyword}")
 
         if self.platform == "Google":
-            self._run_google()
+            self._run_google_scrapling()
+        elif self.platform == "Alibaba":
+            self._run_alibaba()
+        elif self.platform == "1688":
+            self._run_1688()
         elif self.platform == "Instagram":
             self._run_instagram()
         elif self.platform == "WhatsApp":
             self._run_whatsapp()
         else:
-            self.log_signal.emit(f"[暂不支持] {self.platform} 采集引擎待开发")
+            self.log_signal.emit(f"[Not supported] {self.platform}")
             self.finished_signal.emit(0)
 
-    def _run_google(self):
+    def _run_google_scrapling(self):
+        """Google search — Scrapling Spider (StealthyFetcher + Fetcher)"""
         try:
-            scraper = GoogleScraper()
+            from spiders.google import GoogleSearchSpider
+            import anyio
+        except ImportError as e:
+            self.log_signal.emit(f"[Error] Missing dependency: {e}")
+            self.log_signal.emit("[Hint] Make sure to activate venv first:")
+            self.log_signal.emit("  venv\\Scripts\\activate")
+            self.log_signal.emit("  python main.py")
+            self.finished_signal.emit(0)
+            return
+
+        try:
+
+            spider = GoogleSearchSpider()
+            spider.keyword = self.keyword
+            spider.country = self.region
+            spider.target_count = self.target_count
+            spider.max_pages = 5
+            spider.log_callback = lambda msg: self.log_signal.emit(msg)
+            spider.progress_callback = lambda c, t: self.progress_signal.emit(c, t)
+            spider.stop_check = lambda: not self._is_running
+
+            async def _crawl():
+                count = 0
+                async for item in spider.stream():
+                    if not self._is_running:
+                        break
+                    count += 1
+                    self.progress_signal.emit(count, self.target_count)
+                    if count >= self.target_count:
+                        break
+                return count
+
+            count = anyio.run(_crawl)
+            self.finished_signal.emit(count)
+        except Exception as e:
+            self.log_signal.emit(f"[Error] {e}")
+            self.finished_signal.emit(0)
+
+    def _run_alibaba(self):
+        """Alibaba search — Scrapling Spider (Fetcher only, no browser)"""
+        try:
+            from spiders.b2b import AlibabaSpider
+            import anyio
+        except ImportError as e:
+            self.log_signal.emit(f"[Error] Missing dependency: {e}")
+            self.finished_signal.emit(0)
+            return
+
+        try:
+            spider = AlibabaSpider()
+            spider.keyword = self.keyword
+            spider.target_count = self.target_count
+            spider.max_pages = max(1, self.target_count // 20 + 1)
+            spider.log_callback = lambda msg: self.log_signal.emit(msg)
+            spider.progress_callback = lambda c, t: self.progress_signal.emit(c, t)
+            spider.stop_check = lambda: not self._is_running
+
+            async def _crawl():
+                count = 0
+                async for item in spider.stream():
+                    if not self._is_running:
+                        break
+                    count += 1
+                    self.progress_signal.emit(count, self.target_count)
+                    if count >= self.target_count:
+                        break
+                return count
+
+            count = anyio.run(_crawl)
+            self.finished_signal.emit(count)
+        except Exception as e:
+            self.log_signal.emit(f"[Error] {e}")
+            self.finished_signal.emit(0)
+
+    def _run_1688(self):
+        """1688 search — CDP mode (user's logged-in Chrome required)"""
+        try:
+            scraper = Scraper1688()
             results = scraper.search(
                 keyword=self.keyword,
                 target_count=self.target_count,
@@ -51,7 +133,7 @@ class ScrapeWorker(QThread):
             )
             self.finished_signal.emit(len(results))
         except Exception as e:
-            self.log_signal.emit(f"[错误] 采集异常: {e}")
+            self.log_signal.emit(f"[Error] {e}")
             self.finished_signal.emit(0)
 
     def _run_instagram(self):
@@ -142,7 +224,7 @@ class ScrapePage(QWidget):
         platform_row = QHBoxLayout()
         platform_row.addWidget(QLabel("目标平台:"))
         self.platform_combo = QComboBox()
-        self.platform_combo.addItems(["Google", "Instagram", "WhatsApp"])
+        self.platform_combo.addItems(["Google", "Alibaba", "1688", "Instagram", "WhatsApp"])
         self.platform_combo.setMinimumWidth(200)
         platform_row.addWidget(self.platform_combo)
         platform_row.addStretch()
