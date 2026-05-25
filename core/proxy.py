@@ -181,3 +181,39 @@ def test_and_rank_proxies(test_url: str = "https://www.google.com",
     # 可用的排前面，按延迟排序
     results.sort(key=lambda r: (not r["ok"], r["latency_ms"]))
     return results
+
+
+class ProxyPool:
+    """代理池 — 自动检测、排序、容错切换。"""
+
+    def __init__(self):
+        self._proxies: list = []
+        self._current_index: int = 0
+        self._failures: dict = {}
+
+    def initialize(self):
+        self._proxies = test_and_rank_proxies()
+        self._current_index = 0
+        self._failures = {}
+
+    @property
+    def available(self) -> bool:
+        return any(p["ok"] for p in self._proxies)
+
+    def get_current(self) -> dict | None:
+        for i in range(len(self._proxies)):
+            idx = (self._current_index + i) % len(self._proxies)
+            p = self._proxies[idx]
+            if p["ok"] and self._failures.get(p["server"], 0) < 3:
+                self._current_index = idx
+                return {"server": p["server"]}
+        return None
+
+    def report_failure(self, server: str):
+        self._failures[server] = self._failures.get(server, 0) + 1
+
+    def next_proxy(self) -> dict | None:
+        if not self._proxies:
+            return None
+        self._current_index = (self._current_index + 1) % len(self._proxies)
+        return self.get_current()

@@ -1,29 +1,59 @@
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QLineEdit, QSpinBox, QComboBox, QPushButton,
     QCheckBox, QGroupBox, QMessageBox, QTextEdit, QRadioButton, QButtonGroup,
-    QSizePolicy
+    QSizePolicy, QLabel,
 )
+from PyQt6.QtCore import Qt
 from pathlib import Path
 import json
 import yaml
 
+from ui.widgets import hint_label, page_scroll
+
 CONFIG_DIR = Path(__file__).parent.parent.parent / "config"
+
+_LABEL_W = 88
+
+
+def _field_row(*widgets, stretch_index: int | None = None) -> QWidget:
+    """表单右侧控件行：水平排列，避免与标签列重叠。"""
+    box = QWidget()
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(10)
+    for i, w in enumerate(widgets):
+        if w is None:
+            lay.addStretch(1)
+        elif isinstance(w, QLabel) and w.minimumWidth() == 0:
+            lay.addWidget(w)
+        else:
+            lay.addWidget(w, 1 if stretch_index == i else 0)
+    return box
 
 
 class SettingsPage(QWidget):
     def __init__(self):
         super().__init__()
+        self._templates: list = []
         self.setup_ui()
         self.load_settings()
 
     def setup_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setSpacing(16)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
 
-        # ===== 模式设置 =====
+        content = QWidget()
+        content.setMinimumWidth(720)
+        layout = QVBoxLayout(content)
+        layout.setSpacing(16)
+        layout.setContentsMargins(4, 0, 12, 20)
+
+        # ===== 触达模式 =====
         mode_group = QGroupBox("触达模式")
         mode_layout = QVBoxLayout(mode_group)
+        mode_layout.setSpacing(10)
+        mode_layout.setContentsMargins(16, 22, 16, 16)
         self.mode_group = QButtonGroup(self)
         self.semi_radio = QRadioButton("半自动模式（推荐：复制消息，手动发送，保护账号）")
         self.auto_radio = QRadioButton("全自动模式（自动填写并发送）")
@@ -33,131 +63,166 @@ class SettingsPage(QWidget):
         mode_layout.addWidget(self.auto_radio)
         layout.addWidget(mode_group)
 
-        # ===== 代理设置 =====
-        proxy_group = QGroupBox("代理配置（兼容 Windows localhost 代理）")
-        proxy_layout = QVBoxLayout(proxy_group)
+        # ===== 代理配置 =====
+        proxy_group = QGroupBox("代理配置")
+        proxy_outer = QVBoxLayout(proxy_group)
+        proxy_outer.setSpacing(12)
+        proxy_outer.setContentsMargins(16, 22, 16, 16)
 
         self.proxy_auto = QCheckBox("自动检测系统代理")
-        proxy_layout.addWidget(self.proxy_auto)
+        proxy_outer.addWidget(self.proxy_auto)
 
-        manual_proxy = QHBoxLayout()
-        manual_proxy.addWidget(QLabel("代理类型:"))
+        proxy_form = QFormLayout()
+        proxy_form.setSpacing(12)
+        proxy_form.setContentsMargins(0, 0, 0, 0)
+        proxy_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        proxy_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        proxy_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        proxy_form.setHorizontalSpacing(16)
+        proxy_form.setVerticalSpacing(12)
+
         self.proxy_type = QComboBox()
         self.proxy_type.addItems(["http", "https", "socks5"])
-        manual_proxy.addWidget(self.proxy_type)
-        manual_proxy.addWidget(QLabel("主机:"))
+        self.proxy_type.setFixedWidth(140)
+
         self.proxy_host = QLineEdit("127.0.0.1")
-        manual_proxy.addWidget(self.proxy_host)
-        manual_proxy.addWidget(QLabel("端口:"))
         self.proxy_port = QSpinBox()
         self.proxy_port.setRange(1, 65535)
         self.proxy_port.setValue(7890)
-        manual_proxy.addWidget(self.proxy_port)
-        proxy_layout.addLayout(manual_proxy)
+        self.proxy_port.setFixedWidth(110)
 
-        auth_row = QHBoxLayout()
-        auth_row.addWidget(QLabel("用户名:"))
+        port_lbl = QLabel("端口")
+        port_lbl.setFixedWidth(40)
+        host_row = _field_row(self.proxy_host, port_lbl, self.proxy_port, stretch_index=0)
+
         self.proxy_user = QLineEdit()
-        self.proxy_user.setPlaceholderText("可选")
-        auth_row.addWidget(self.proxy_user)
-        auth_row.addWidget(QLabel("密码:"))
+        self.proxy_user.setPlaceholderText("可选，留空表示无需认证")
         self.proxy_pass = QLineEdit()
         self.proxy_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self.proxy_pass.setPlaceholderText("可选")
-        auth_row.addWidget(self.proxy_pass)
-        proxy_layout.addLayout(auth_row)
 
-        btn_row = QHBoxLayout()
+        proxy_form.addRow(self._form_label("代理类型"), self.proxy_type)
+        proxy_form.addRow(self._form_label("主机"), host_row)
+        proxy_form.addRow(self._form_label("用户名"), self.proxy_user)
+        proxy_form.addRow(self._form_label("密码"), self.proxy_pass)
+        proxy_outer.addLayout(proxy_form)
+
         self.test_proxy_btn = QPushButton("测试代理连通性")
         self.test_proxy_btn.setObjectName("primary_btn")
+        self.test_proxy_btn.setFixedWidth(160)
         self.test_proxy_btn.clicked.connect(self.test_proxy)
-        btn_row.addWidget(self.test_proxy_btn)
-        btn_row.addStretch()
-        proxy_layout.addLayout(btn_row)
+        test_row = QHBoxLayout()
+        test_row.addWidget(self.test_proxy_btn)
+        test_row.addStretch()
+        proxy_outer.addLayout(test_row)
         layout.addWidget(proxy_group)
 
         # ===== 频率控制 =====
-        freq_group = QGroupBox("触达频率控制（防封号）")
-        freq_layout = QHBoxLayout(freq_group)
-        freq_layout.addWidget(QLabel("每日上限:"))
+        freq_group = QGroupBox("触达频率控制")
+        freq_form = QFormLayout(freq_group)
+        freq_form.setSpacing(12)
+        freq_form.setContentsMargins(16, 22, 16, 16)
+        freq_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        freq_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        freq_form.setHorizontalSpacing(16)
+        freq_form.setVerticalSpacing(12)
+
         self.daily_limit = QSpinBox()
         self.daily_limit.setRange(1, 500)
         self.daily_limit.setValue(50)
-        freq_layout.addWidget(self.daily_limit)
-        freq_layout.addWidget(QLabel("间隔最小(s):"))
+        self.daily_limit.setFixedWidth(110)
+
         self.interval_min = QSpinBox()
         self.interval_min.setRange(5, 600)
         self.interval_min.setValue(30)
-        freq_layout.addWidget(self.interval_min)
-        freq_layout.addWidget(QLabel("间隔最大(s):"))
+        self.interval_min.setFixedWidth(110)
+
         self.interval_max = QSpinBox()
         self.interval_max.setRange(5, 600)
         self.interval_max.setValue(120)
-        freq_layout.addWidget(self.interval_max)
-        freq_layout.addStretch()
+        self.interval_max.setFixedWidth(110)
+
+        freq_form.addRow(self._form_label("每日上限"), self.daily_limit)
+        freq_form.addRow(self._form_label("间隔最小"), self.interval_min)
+        freq_form.addRow(self._form_label("间隔最大"), self.interval_max)
         layout.addWidget(freq_group)
 
         # ===== 话术模板 =====
         tmpl_group = QGroupBox("私信话术模板")
-        tmpl_layout = QVBoxLayout(tmpl_group)
-        tmpl_layout.setSpacing(8)
+        tmpl_outer = QVBoxLayout(tmpl_group)
+        tmpl_outer.setSpacing(12)
+        tmpl_outer.setContentsMargins(16, 22, 16, 16)
 
-        # 模板选择 + 增删按钮
-        sel_row = QHBoxLayout()
-        sel_row.addWidget(QLabel("选择模板:"))
+        tmpl_form = QFormLayout()
+        tmpl_form.setSpacing(12)
+        tmpl_form.setContentsMargins(0, 0, 0, 0)
+        tmpl_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        tmpl_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        tmpl_form.setHorizontalSpacing(16)
+        tmpl_form.setVerticalSpacing(12)
+
         self.tmpl_combo = QComboBox()
-        self.tmpl_combo.setMinimumWidth(200)
         self.tmpl_combo.currentIndexChanged.connect(self._on_template_selected)
-        sel_row.addWidget(self.tmpl_combo, stretch=1)
-        self.add_tmpl_btn = QPushButton("+ 新增")
+        self.add_tmpl_btn = QPushButton("新增")
+        self.add_tmpl_btn.setFixedWidth(72)
         self.add_tmpl_btn.clicked.connect(self._add_template)
-        sel_row.addWidget(self.add_tmpl_btn)
         self.del_tmpl_btn = QPushButton("删除")
+        self.del_tmpl_btn.setObjectName("danger_btn")
+        self.del_tmpl_btn.setFixedWidth(72)
         self.del_tmpl_btn.clicked.connect(self._delete_template)
-        sel_row.addWidget(self.del_tmpl_btn)
-        tmpl_layout.addLayout(sel_row)
+        select_row = _field_row(self.tmpl_combo, self.add_tmpl_btn, self.del_tmpl_btn, stretch_index=0)
 
-        # 模板名称
-        name_row = QHBoxLayout()
-        name_row.addWidget(QLabel("名称:"))
         self.tmpl_name = QLineEdit()
         self.tmpl_name.setPlaceholderText("如：英文标准问候")
-        name_row.addWidget(self.tmpl_name)
-        tmpl_layout.addLayout(name_row)
 
-        # 模板内容
+        tmpl_form.addRow(self._form_label("选择模板"), select_row)
+        tmpl_form.addRow(self._form_label("名称"), self.tmpl_name)
+        tmpl_outer.addLayout(tmpl_form)
+
+        tmpl_outer.addWidget(hint_label(
+            "可用变量：{name} 客户名称 · {platform} 平台 · {keyword} 关键词 · {country} 国家"
+        ))
+
         self.tmpl_text = QTextEdit()
-        self.tmpl_text.setPlaceholderText("可用变量: {name} {platform} {keyword} {country}")
+        self.tmpl_text.setPlaceholderText(
+            "在此输入私信内容，例如：\n"
+            "Hi {name}, we are a professional car export company from China..."
+        )
         self.tmpl_text.setMinimumHeight(150)
-        tmpl_layout.addWidget(self.tmpl_text)
+        self.tmpl_text.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding
+        )
+        tmpl_outer.addWidget(self.tmpl_text)
 
-        # 变量提示
-        var_hint = QLabel("变量：{name}=客户名称  {platform}=平台  {keyword}=关键词  {country}=国家")
-        var_hint.setStyleSheet("color: #888; font-size: 12px;")
-        tmpl_layout.addWidget(var_hint)
-
-        # 保存模板按钮
         save_tmpl_row = QHBoxLayout()
+        save_tmpl_row.addStretch()
         self.save_tmpl_btn = QPushButton("保存此模板")
         self.save_tmpl_btn.setObjectName("primary_btn")
         self.save_tmpl_btn.clicked.connect(self._save_template)
-        save_tmpl_row.addStretch()
         save_tmpl_row.addWidget(self.save_tmpl_btn)
-        tmpl_layout.addLayout(save_tmpl_row)
-
+        tmpl_outer.addLayout(save_tmpl_row)
         layout.addWidget(tmpl_group)
 
-        # 保存按钮
         save_row = QHBoxLayout()
+        save_row.addStretch()
         self.save_btn = QPushButton("保存设置")
         self.save_btn.setObjectName("success_btn")
         self.save_btn.setMinimumWidth(120)
         self.save_btn.clicked.connect(self.save_settings)
-        save_row.addStretch()
         save_row.addWidget(self.save_btn)
         layout.addLayout(save_row)
 
-        layout.addStretch()
+        scroll = page_scroll(content)
+        scroll.setMinimumWidth(740)
+        outer.addWidget(scroll)
+
+    @staticmethod
+    def _form_label(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("form_label")
+        lbl.setFixedWidth(_LABEL_W)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        return lbl
 
     def load_settings(self):
         try:
@@ -193,8 +258,6 @@ class SettingsPage(QWidget):
             self._refresh_template_combo()
         except Exception as e:
             QMessageBox.warning(self, "警告", f"读取配置失败: {e}")
-
-    # ── 模板管理方法 ──
 
     def _refresh_template_combo(self):
         self.tmpl_combo.blockSignals(True)
@@ -263,6 +326,7 @@ class SettingsPage(QWidget):
         QMessageBox.information(self, "已保存", f'模板 "{name}" 已保存')
 
     def _save_templates_to_file(self):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         tmpl_path = CONFIG_DIR / "templates.json"
         with open(tmpl_path, "w", encoding="utf-8") as f:
             json.dump({
@@ -271,25 +335,42 @@ class SettingsPage(QWidget):
             }, f, ensure_ascii=False, indent=2)
 
     def save_settings(self):
+        interval_min = self.interval_min.value()
+        interval_max = self.interval_max.value()
+        if interval_min > interval_max:
+            QMessageBox.warning(self, "提示", "间隔最小值不能大于最大值，已自动修正。")
+            self.interval_max.setValue(interval_min)
+            interval_max = interval_min
+
+        host = self.proxy_host.text().strip()
+        if not self.proxy_auto.isChecked() and not host:
+            QMessageBox.warning(self, "提示", "未勾选自动检测时，请填写代理主机地址。")
+            return
+
         try:
-            cfg = {
-                "proxy": {
-                    "enabled": True,
-                    "auto_detect": self.proxy_auto.isChecked(),
-                    "type": self.proxy_type.currentText(),
-                    "host": self.proxy_host.text(),
-                    "port": self.proxy_port.value(),
-                    "username": self.proxy_user.text(),
-                    "password": self.proxy_pass.text(),
-                },
-                "messenger": {
-                    "mode": "auto" if self.auto_radio.isChecked() else "semi",
-                    "daily_limit": self.daily_limit.value(),
-                    "interval_min": self.interval_min.value(),
-                    "interval_max": self.interval_max.value(),
-                },
-            }
             settings_path = CONFIG_DIR / "settings.yaml"
+            cfg = {}
+            if settings_path.exists():
+                with open(settings_path, "r", encoding="utf-8") as f:
+                    cfg = yaml.safe_load(f) or {}
+
+            cfg["proxy"] = {
+                "enabled": True,
+                "auto_detect": self.proxy_auto.isChecked(),
+                "type": self.proxy_type.currentText(),
+                "host": host,
+                "port": self.proxy_port.value(),
+                "username": self.proxy_user.text(),
+                "password": self.proxy_pass.text(),
+            }
+            cfg["messenger"] = {
+                "mode": "auto" if self.auto_radio.isChecked() else "semi",
+                "daily_limit": self.daily_limit.value(),
+                "interval_min": interval_min,
+                "interval_max": interval_max,
+            }
+
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             with open(settings_path, "w", encoding="utf-8") as f:
                 yaml.dump(cfg, f, allow_unicode=True, sort_keys=False)
 
@@ -298,7 +379,6 @@ class SettingsPage(QWidget):
             QMessageBox.critical(self, "错误", f"保存失败: {e}")
 
     def test_proxy(self):
-        """测试代理连通性：检测所有可用代理 + 实际验证"""
         from core.proxy import test_and_rank_proxies
 
         self.test_proxy_btn.setEnabled(False)
@@ -313,7 +393,6 @@ class SettingsPage(QWidget):
                     "请确认 Clash/V2Ray 已开启「系统代理」或「允许局域网连接」。")
                 return
 
-            # 构建结果展示
             lines = ["代理检测结果：\n"]
             for i, r in enumerate(results[:5], 1):
                 status = "✓ 可用" if r["ok"] else "✗ 不可用"
@@ -323,9 +402,11 @@ class SettingsPage(QWidget):
                 lines.append(f"   来源: {r['source']}{error}")
 
             if any(r["ok"] for r in results):
-                lines.append(f"\n点击「保存设置」即可使用第一个可用代理。")
+                best = next(r for r in results if r["ok"])
+                self._apply_detected_proxy(best["server"])
+                lines.append("\n已填入第一个可用代理，点击「保存设置」后生效。")
             else:
-                lines.append(f"\n所有代理不可用，请检查代理软件是否正常运行。")
+                lines.append("\n所有代理不可用，请检查代理软件是否正常运行。")
 
             QMessageBox.information(self, "代理检测", "\n".join(lines))
         except Exception as e:
@@ -333,6 +414,24 @@ class SettingsPage(QWidget):
         finally:
             self.test_proxy_btn.setEnabled(True)
             self.test_proxy_btn.setText("测试代理连通性")
+
+    def _apply_detected_proxy(self, server: str):
+        from urllib.parse import urlparse
+
+        if "://" not in server:
+            server = f"http://{server}"
+        parsed = urlparse(server)
+        if parsed.scheme in ("http", "https", "socks5"):
+            self.proxy_type.setCurrentText(parsed.scheme)
+        if parsed.hostname:
+            self.proxy_host.setText(parsed.hostname)
+        if parsed.port:
+            self.proxy_port.setValue(parsed.port)
+        if parsed.username:
+            self.proxy_user.setText(parsed.username)
+        if parsed.password:
+            self.proxy_pass.setText(parsed.password)
+        self.proxy_auto.setChecked(False)
 
     def refresh(self):
         pass

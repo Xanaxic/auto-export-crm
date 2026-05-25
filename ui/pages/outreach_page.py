@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 from core.outreach import OutreachLogger, DailyLimit
+from ui.widgets import configure_data_table, set_table_item_with_tooltip
 
 
 class OutreachPage(QWidget):
@@ -48,15 +49,13 @@ class OutreachPage(QWidget):
         self.table.setHorizontalHeaderLabels([
             "序号", "客户名称", "联系方式", "平台", "发送模式", "消息预览", "发送时间"
         ])
-        h = self.table.horizontalHeader()
-        h.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 50)
-        self.table.setColumnWidth(2, 140)
-        self.table.setColumnWidth(3, 80)
-        self.table.setColumnWidth(4, 80)
-        self.table.setColumnWidth(5, 200)
-        self.table.setColumnWidth(6, 150)
+        configure_data_table(
+            self.table,
+            fixed_cols={0: 50, 3: 80, 4: 80},
+            stretch_cols=(1, 2, 5),
+            min_col_widths={6: 150},
+        )
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -71,20 +70,22 @@ class OutreachPage(QWidget):
         self.today_card.setText(f"今日已发送\n{today_count}")
         self.total_card.setText(f"累计触达\n{total_count}")
         remain_color = "color: #ef4444;" if remaining <= 0 else ""
+        self.remain_card.setStyleSheet(remain_color)
         self.remain_card.setText(f"今日剩余\n{remaining}")
 
         self.table.setRowCount(len(logs))
         for i, log in enumerate(logs):
-            self.table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
-            self.table.setItem(i, 1, QTableWidgetItem(log.get("lead_name", "")))
-            self.table.setItem(i, 2, QTableWidgetItem(log.get("lead_contact", "")))
-            self.table.setItem(i, 3, QTableWidgetItem(log.get("platform", "")))
+            set_table_item_with_tooltip(self.table, i, 0, str(i + 1))
+            set_table_item_with_tooltip(self.table, i, 1, log.get("lead_name", ""))
+            set_table_item_with_tooltip(self.table, i, 2, log.get("lead_contact", ""))
+            set_table_item_with_tooltip(self.table, i, 3, log.get("platform", ""))
             mode_display = "全自动" if log.get("mode") == "auto" else "半自动"
-            self.table.setItem(i, 4, QTableWidgetItem(mode_display))
+            set_table_item_with_tooltip(self.table, i, 4, mode_display)
             msg = log.get("message", "")
-            self.table.setItem(i, 5, QTableWidgetItem(msg[:60] + ("..." if len(msg) > 60 else "")))
+            preview = msg[:60] + ("..." if len(msg) > 60 else "")
+            set_table_item_with_tooltip(self.table, i, 5, preview)
             sent_at = str(log.get("sent_at", ""))[:19]
-            self.table.setItem(i, 6, QTableWidgetItem(sent_at))
+            set_table_item_with_tooltip(self.table, i, 6, sent_at)
 
     def refresh(self):
         self.load_data()

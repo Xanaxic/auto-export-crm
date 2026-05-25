@@ -31,6 +31,9 @@ ENV/
 *.swp
 *.swo
 
+# Claude Code local project settings (may contain API keys)
+.claude/settings.local.json
+
 # Database & Data
 data/
 *.db

@@ -2,7 +2,7 @@ import sys
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QListWidget, QListWidgetItem, QStackedWidget, QLabel, QStatusBar,
-    QFrame, QSizePolicy
+    QFrame, QSizePolicy, QMessageBox
 )
 from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QFont, QIcon
@@ -15,6 +15,7 @@ from ui.pages.settings_page import SettingsPage
 from ui.pages.instagram_page import InstagramPage
 from ui.pages.whatsapp_page import WhatsAppPage
 from ui.pages.outreach_page import OutreachPage
+from ui.pages.analytics_page import AnalyticsPage
 from core.database import init_database
 
 
@@ -38,7 +39,7 @@ class MainWindow(QMainWindow):
         # 左侧导航栏
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("nav_list")
-        self.nav_list.setFixedWidth(210)
+        self.nav_list.setFixedWidth(200)
         self.nav_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         nav_items = [
@@ -48,13 +49,14 @@ class MainWindow(QMainWindow):
             ("Instagram", "instagram"),
             ("WhatsApp", "whatsapp"),
             ("触达记录", "outreach"),
+            ("数据分析", "analytics"),
             ("系统设置", "settings"),
         ]
 
         for text, name in nav_items:
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, name)
-            item.setSizeHint(QSize(210, 54))
+            item.setSizeHint(QSize(200, 48))
             self.nav_list.addItem(item)
 
         self.nav_list.currentRowChanged.connect(self.on_nav_changed)
@@ -63,8 +65,8 @@ class MainWindow(QMainWindow):
         right_widget = QWidget()
         right_widget.setObjectName("main_bg")
         right_layout = QVBoxLayout(right_widget)
-        right_layout.setContentsMargins(28, 28, 28, 28)
-        right_layout.setSpacing(20)
+        right_layout.setContentsMargins(24, 20, 24, 20)
+        right_layout.setSpacing(12)
 
         # 顶部标题栏
         title_bar = QHBoxLayout()
@@ -87,17 +89,14 @@ class MainWindow(QMainWindow):
         self.tasks_page = TasksPage()
         self.instagram_page = InstagramPage(
             switch_to_scrape_callback=lambda: self._switch_to_scrape_with_instagram(),
-            check_scraper_running=lambda: (
-                hasattr(self.scrape_page, 'worker')
-                and self.scrape_page.worker is not None
-                and self.scrape_page.worker._is_running
-            ),
+            check_scraper_running=lambda: self.scrape_page.is_task_active(),
         )
         self.whatsapp_page = WhatsAppPage(
             switch_to_scrape_callback=lambda: self._switch_to_scrape_with_whatsapp(),
         )
         self.settings_page = SettingsPage()
         self.outreach_page = OutreachPage()
+        self.analytics_page = AnalyticsPage()
 
         self.stack.addWidget(self.scrape_page)    # 0
         self.stack.addWidget(self.leads_page)     # 1
@@ -105,7 +104,8 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.instagram_page) # 3
         self.stack.addWidget(self.whatsapp_page)  # 4
         self.stack.addWidget(self.outreach_page)  # 5
-        self.stack.addWidget(self.settings_page)  # 6
+        self.stack.addWidget(self.analytics_page) # 6
+        self.stack.addWidget(self.settings_page)  # 7
 
         right_layout.addWidget(self.stack, stretch=1)
 
@@ -129,7 +129,8 @@ class MainWindow(QMainWindow):
             3: ("Instagram", self.instagram_page),
             4: ("WhatsApp", self.whatsapp_page),
             5: ("触达记录", self.outreach_page),
-            6: ("系统设置", self.settings_page),
+            6: ("数据分析", self.analytics_page),
+            7: ("系统设置", self.settings_page),
         }
         if index in nav_map:
             title, page = nav_map[index]
@@ -151,11 +152,26 @@ class MainWindow(QMainWindow):
         self.scrape_page.platform_combo.setCurrentText("WhatsApp")
         self.scrape_page.keyword_input.setFocus()
 
+    def closeEvent(self, event):
+        """关闭窗口前停止后台采集线程，避免 QThread 被运行中销毁。"""
+        if self.scrape_page.is_task_active():
+            self.status_bar.showMessage("正在停止采集任务，请稍候...")
+            QApplication.processEvents()
+            if not self.scrape_page.shutdown():
+                QMessageBox.warning(
+                    self,
+                    "采集仍在运行",
+                    "后台采集任务仍在收尾，请稍后再关闭程序。",
+                )
+                event.ignore()
+                return
+        event.accept()
+
 
 def run():
     app = QApplication(sys.argv)
     app.setStyleSheet(GLASS_STYLE)
-    app.setFont(QFont("Microsoft YaHei", 10))
+    app.setFont(QFont("Microsoft YaHei UI", 10))
 
     window = MainWindow()
     window.show()

@@ -3,12 +3,12 @@ Instagram 监控面板 — 账号状态、今日统计、实时日志
 """
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGroupBox, QTextEdit, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFrame, QMessageBox
+    QGroupBox, QTextEdit, QTableWidget,
+    QHeaderView, QMessageBox
 )
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont
 from core.database import LeadManager, get_connection
+from ui.widgets import status_label, configure_data_table, set_table_item_with_tooltip
 from datetime import date
 from pathlib import Path
 
@@ -35,22 +35,22 @@ class InstagramPage(QWidget):
         self.setup_ui()
         # 注册为全局日志接收者
         InstagramPage.set_log_handler(self.append_log)
-        # 每 30 秒自动刷新
+        # 定时器（页面可见时启动）
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
-        self._timer.start(30000)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(16)
+        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         # ── 账号状态卡片 ──
         status_group = QGroupBox("账号状态")
         status_layout = QHBoxLayout(status_group)
+        status_layout.setContentsMargins(16, 8, 16, 12)
         status_layout.setSpacing(20)
 
-        self.status_indicator = QLabel("● 状态未知")
-        self.status_indicator.setStyleSheet("font-size: 16px; font-weight: 600; color: #9ca3af;")
+        self.status_indicator = status_label("● 状态未知", "muted")
         status_layout.addWidget(self.status_indicator)
 
         self.login_btn = QPushButton("检查登录状态")
@@ -60,44 +60,17 @@ class InstagramPage(QWidget):
         status_layout.addWidget(self.login_btn)
 
         self.logout_btn = QPushButton("退出登录")
-        self.logout_btn.setMinimumWidth(120)
-        self.logout_btn.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(239,68,68,0.15);
-                border: 1px solid rgba(239,68,68,0.40);
-                border-radius: 10px;
-                padding: 10px 18px;
-                font-size: 15px;
-                font-weight: 600;
-                color: #ef4444;
-            }
-            QPushButton:hover {
-                background-color: rgba(239,68,68,0.25);
-                border-color: rgba(239,68,68,0.60);
-            }
-        """)
+        self.logout_btn.setObjectName("danger_btn")
+        self.logout_btn.setMinimumWidth(100)
         self.logout_btn.clicked.connect(self._on_logout)
         status_layout.addWidget(self.logout_btn)
 
         status_layout.addStretch()
 
         # 切换到获客采集的按钮
-        self.goto_scrape_btn = QPushButton("→ 前往获客采集")
-        self.goto_scrape_btn.setMinimumWidth(150)
-        self.goto_scrape_btn.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(255,255,255,0.50);
-                border: 1px solid rgba(255,255,255,0.70);
-                border-radius: 10px;
-                padding: 10px 18px;
-                font-size: 15px;
-                font-weight: 600;
-                color: #6366f1;
-            }
-            QPushButton:hover {
-                background-color: rgba(99,102,241,0.10);
-            }
-        """)
+        self.goto_scrape_btn = QPushButton("前往获客采集 →")
+        self.goto_scrape_btn.setObjectName("ghost_btn")
+        self.goto_scrape_btn.setMinimumWidth(140)
         self.goto_scrape_btn.clicked.connect(self._on_goto_scrape)
         status_layout.addWidget(self.goto_scrape_btn)
 
@@ -106,11 +79,12 @@ class InstagramPage(QWidget):
         # ── 今日统计 ──
         stats_group = QGroupBox("今日统计")
         stats_layout = QHBoxLayout(stats_group)
+        stats_layout.setContentsMargins(16, 8, 16, 12)
         stats_layout.setSpacing(32)
 
-        self.stat_today = self._make_stat("今日采集", "0", "#3b82f6")
-        self.stat_total_ig = self._make_stat("累计 Instagram", "0", "#22c55e")
-        self.stat_with_contact = self._make_stat("含联系方式", "0", "#f59e0b")
+        self.stat_today = self._make_stat("今日采集", "0", "blue")
+        self.stat_total_ig = self._make_stat("累计 Instagram", "0", "green")
+        self.stat_with_contact = self._make_stat("含联系方式", "0", "amber")
 
         stats_layout.addWidget(self.stat_today[0])
         stats_layout.addWidget(self.stat_total_ig[0])
@@ -122,12 +96,17 @@ class InstagramPage(QWidget):
         # ── 最近采集 ──
         leads_group = QGroupBox("最近 Instagram 客户")
         leads_layout = QVBoxLayout(leads_group)
+        leads_layout.setContentsMargins(16, 8, 16, 12)
 
         self.leads_table = QTableWidget()
         self.leads_table.setColumnCount(4)
         self.leads_table.setHorizontalHeaderLabels(["用户名", "名称", "联系方式", "时间"])
-        self.leads_table.horizontalHeader().setStretchLastSection(True)
-        self.leads_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        configure_data_table(
+            self.leads_table,
+            fixed_cols={0: 120},
+            stretch_cols=(1, 2),
+        )
+        self.leads_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.leads_table.verticalHeader().setVisible(False)
         self.leads_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.leads_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -140,6 +119,7 @@ class InstagramPage(QWidget):
         # ── 实时日志 ──
         log_group = QGroupBox("Instagram 实时日志")
         log_layout = QVBoxLayout(log_group)
+        log_layout.setContentsMargins(16, 8, 16, 12)
 
         self.log_area = QTextEdit()
         self.log_area.setObjectName("log_area")
@@ -156,7 +136,23 @@ class InstagramPage(QWidget):
         btn_row.addWidget(self.clear_log_btn)
         log_layout.addLayout(btn_row)
 
-        layout.addWidget(log_group)
+        layout.addWidget(log_group, stretch=1)
+
+    def _apply_status(self, text: str, state: str):
+        self.status_indicator.setText(text)
+        self.status_indicator.setObjectName(f"status_{state}")
+        self.status_indicator.style().unpolish(self.status_indicator)
+        self.status_indicator.style().polish(self.status_indicator)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._timer.isActive():
+            self._timer.start(30000)
+        self.refresh()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._timer.stop()
 
     # ── 日志接收 ──
 
@@ -188,23 +184,14 @@ class InstagramPage(QWidget):
                 cookies = state.get("cookies", [])
                 if cookies:
                     if age_hours < 72:
-                        self.status_indicator.setText(f"● 已登录（{age_hours:.0f}小时前）")
-                        self.status_indicator.setStyleSheet(
-                            "font-size: 16px; font-weight: 600; color: #22c55e;"
-                        )
+                        self._apply_status(f"● 已登录（{age_hours:.0f} 小时前）", "ok")
                     else:
-                        self.status_indicator.setText(f"● 登录态可能已过期（{age_hours:.0f}小时前）")
-                        self.status_indicator.setStyleSheet(
-                            "font-size: 16px; font-weight: 600; color: #f59e0b;"
-                        )
+                        self._apply_status(f"● 登录态可能已过期（{age_hours:.0f} 小时前）", "warn")
                     return
             except Exception:
                 pass
 
-        self.status_indicator.setText("● 未登录（首次使用需手动登录）")
-        self.status_indicator.setStyleSheet(
-            "font-size: 16px; font-weight: 600; color: #f59e0b;"
-        )
+        self._apply_status("● 未登录（首次使用需手动登录）", "warn")
 
     def _refresh_stats(self):
         """刷新今日统计"""
@@ -230,6 +217,8 @@ class InstagramPage(QWidget):
             cursor.execute(
                 """SELECT COUNT(*) as cnt FROM leads 
                    WHERE platform='Instagram' 
+                   AND contact IS NOT NULL
+                   AND contact != ''
                    AND contact NOT LIKE 'https://www.instagram.com/%'"""
             )
             row = cursor.fetchone()
@@ -240,8 +229,8 @@ class InstagramPage(QWidget):
             self.stat_today[1].setText(str(today_count))
             self.stat_total_ig[1].setText(str(total_ig))
             self.stat_with_contact[1].setText(str(with_contact))
-        except Exception:
-            pass
+        except Exception as e:
+            self.append_log(f"[错误] 统计刷新失败: {e}")
 
     def _refresh_leads(self):
         """刷新最近 Instagram 客户列表"""
@@ -256,19 +245,19 @@ class InstagramPage(QWidget):
                 if "instagram.com/" in url:
                     username = url.split("instagram.com/")[-1].rstrip("/")
 
-                self.leads_table.setItem(i, 0, QTableWidgetItem(f"@{username}"))
-                self.leads_table.setItem(i, 1, QTableWidgetItem(lead.get("name", "")[:30]))
-                self.leads_table.setItem(i, 2, QTableWidgetItem(lead.get("contact", "")[:40]))
-                self.leads_table.setItem(i, 3, QTableWidgetItem(
-                    lead.get("created_at", "")[:16].replace("T", " ")
-                ))
+                uname = f"@{username}" if username else "—"
+                created = str(lead.get("created_at", "") or "").replace("T", " ")[:19]
+                set_table_item_with_tooltip(self.leads_table, i, 0, uname)
+                set_table_item_with_tooltip(self.leads_table, i, 1, lead.get("name", "") or "—")
+                set_table_item_with_tooltip(self.leads_table, i, 2, lead.get("contact", "") or "—")
+                set_table_item_with_tooltip(self.leads_table, i, 3, created or "—")
 
             # 调整行高
             for i in range(len(leads)):
                 self.leads_table.setRowHeight(i, 36)
 
-        except Exception:
-            pass
+        except Exception as e:
+            self.append_log(f"[错误] 客户列表刷新失败: {e}")
 
     def _on_goto_scrape(self):
         """跳转到获客采集页面并预选 Instagram"""
@@ -328,8 +317,7 @@ class InstagramPage(QWidget):
                 conn.close()
                 cookies_cleared = True
             except Exception as e:
-                # Cookie DB 可能被浏览器锁定（正在采集时）
-                pass
+                self.append_log(f"[警告] Cookie 清除失败（浏览器可能锁定了文件）: {e}")
 
         # 3. 刷新状态显示
         self._refresh_status()
@@ -344,18 +332,16 @@ class InstagramPage(QWidget):
 
     # ── 工具 ──
 
-    def _make_stat(self, label, value, color):
-        """创建统计卡片"""
+    def _make_stat(self, label, value, accent: str):
         card = QWidget()
         card.setObjectName("stat_card")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(24, 20, 24, 20)
-        card_layout.setSpacing(8)
+        card_layout.setContentsMargins(20, 16, 20, 16)
+        card_layout.setSpacing(4)
         card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         num_lbl = QLabel(value)
-        num_lbl.setObjectName("stat_number")
-        num_lbl.setStyleSheet(f"color: {color};")
+        num_lbl.setObjectName(f"stat_{accent}")
         num_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         txt_lbl = QLabel(label)

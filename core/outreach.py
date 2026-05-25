@@ -71,13 +71,27 @@ class OutreachLogger:
     def log(lead_id: int, platform: str, message: str, mode: str = "semi",
             status: str = "sent", error_msg: str = None):
         conn = get_connection()
-        conn.execute(
-            """INSERT INTO outreach_logs (lead_id, platform, message, mode, status, error_msg)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (lead_id, platform, message, mode, status, error_msg),
-        )
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute(
+                """INSERT INTO outreach_logs (lead_id, platform, message, mode, status, error_msg)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (lead_id, platform, message, mode, status, error_msg),
+            )
+            row = conn.execute(
+                "SELECT status FROM leads WHERE id = ?",
+                (lead_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError(f"Lead not found: {lead_id}")
+            current_status = row["status"] if row else ""
+            conn.commit()
+        finally:
+            conn.close()
+
+        if status == "sent" and current_status in ("", "new", "qualified"):
+            from core.funnel import FunnelManager
+            if not FunnelManager.advance_status(lead_id, "contacted"):
+                raise RuntimeError(f"Failed to advance lead status: {lead_id}")
 
     @staticmethod
     def get_recent(limit: int = 50):

@@ -3,11 +3,12 @@ WhatsApp 监控面板 — 今日统计、最近客户、实时日志
 """
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGroupBox, QTextEdit, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFrame
+    QGroupBox, QTextEdit, QTableWidget,
+    QHeaderView,
 )
 from PyQt6.QtCore import Qt, QTimer
 from core.database import LeadManager, get_connection
+from ui.widgets import status_label, configure_data_table, set_table_item_with_tooltip
 from datetime import date
 
 
@@ -32,23 +33,23 @@ class WhatsAppPage(QWidget):
         self.setup_ui()
         # 注册为全局日志接收者
         WhatsAppPage.set_log_handler(self.append_log)
-        # 每 30 秒自动刷新统计
+        # 定时器（页面可见时启动）
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
-        self._timer.start(30000)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(16)
+        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         # ── 状态卡片 ──
         status_group = QGroupBox("WhatsApp 采集状态")
         status_layout = QHBoxLayout(status_group)
+        status_layout.setContentsMargins(16, 8, 16, 12)
         status_layout.setSpacing(20)
 
-        self.status_indicator = QLabel("● 就绪 — 通过 Google 搜索发现 WhatsApp 联系方式")
-        self.status_indicator.setStyleSheet(
-            "font-size: 16px; font-weight: 600; color: #22c55e;"
+        self.status_indicator = status_label(
+            "● 就绪 — 通过 Google 搜索发现 WhatsApp 联系方式", "ok"
         )
         status_layout.addWidget(self.status_indicator)
 
@@ -61,22 +62,9 @@ class WhatsAppPage(QWidget):
         status_layout.addStretch()
 
         # 切换到获客采集的按钮
-        self.goto_scrape_btn = QPushButton("→ 前往获客采集")
-        self.goto_scrape_btn.setMinimumWidth(150)
-        self.goto_scrape_btn.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(255,255,255,0.50);
-                border: 1px solid rgba(255,255,255,0.70);
-                border-radius: 10px;
-                padding: 10px 18px;
-                font-size: 15px;
-                font-weight: 600;
-                color: #6366f1;
-            }
-            QPushButton:hover {
-                background-color: rgba(99,102,241,0.10);
-            }
-        """)
+        self.goto_scrape_btn = QPushButton("前往获客采集 →")
+        self.goto_scrape_btn.setObjectName("ghost_btn")
+        self.goto_scrape_btn.setMinimumWidth(140)
         self.goto_scrape_btn.clicked.connect(self._on_goto_scrape)
         status_layout.addWidget(self.goto_scrape_btn)
 
@@ -85,11 +73,12 @@ class WhatsAppPage(QWidget):
         # ── 今日统计 ──
         stats_group = QGroupBox("今日统计")
         stats_layout = QHBoxLayout(stats_group)
+        stats_layout.setContentsMargins(16, 8, 16, 12)
         stats_layout.setSpacing(32)
 
-        self.stat_today = self._make_stat("今日采集", "0", "#3b82f6")
-        self.stat_total_wa = self._make_stat("累计 WhatsApp", "0", "#22c55e")
-        self.stat_with_group = self._make_stat("含群链接", "0", "#f59e0b")
+        self.stat_today = self._make_stat("今日采集", "0", "blue")
+        self.stat_total_wa = self._make_stat("累计 WhatsApp", "0", "green")
+        self.stat_with_group = self._make_stat("含群链接", "0", "amber")
 
         stats_layout.addWidget(self.stat_today[0])
         stats_layout.addWidget(self.stat_total_wa[0])
@@ -101,14 +90,17 @@ class WhatsAppPage(QWidget):
         # ── 最近采集 ──
         leads_group = QGroupBox("最近 WhatsApp 客户")
         leads_layout = QVBoxLayout(leads_group)
+        leads_layout.setContentsMargins(16, 8, 16, 12)
 
         self.leads_table = QTableWidget()
         self.leads_table.setColumnCount(4)
         self.leads_table.setHorizontalHeaderLabels(["名称", "联系方式", "类型", "时间"])
-        self.leads_table.horizontalHeader().setStretchLastSection(True)
-        self.leads_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
+        configure_data_table(
+            self.leads_table,
+            fixed_cols={2: 100},
+            stretch_cols=(0, 1),
         )
+        self.leads_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.leads_table.verticalHeader().setVisible(False)
         self.leads_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -123,6 +115,7 @@ class WhatsAppPage(QWidget):
         # ── 实时日志 ──
         log_group = QGroupBox("WhatsApp 实时日志")
         log_layout = QVBoxLayout(log_group)
+        log_layout.setContentsMargins(16, 8, 16, 12)
 
         self.log_area = QTextEdit()
         self.log_area.setObjectName("log_area")
@@ -141,9 +134,19 @@ class WhatsAppPage(QWidget):
         btn_row.addWidget(self.clear_log_btn)
         log_layout.addLayout(btn_row)
 
-        layout.addWidget(log_group)
+        layout.addWidget(log_group, stretch=1)
 
     # ── 日志接收 ──
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._timer.isActive():
+            self._timer.start(30000)
+        self.refresh()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._timer.stop()
 
     def append_log(self, msg: str):
         """接收来自 scrape_page 转发的 WhatsApp 日志"""
@@ -194,8 +197,8 @@ class WhatsAppPage(QWidget):
             self.stat_today[1].setText(str(today_count))
             self.stat_total_wa[1].setText(str(total_wa))
             self.stat_with_group[1].setText(str(with_group))
-        except Exception:
-            pass
+        except Exception as e:
+            self.append_log(f"[错误] 统计刷新失败: {e}")
 
     def _refresh_leads(self):
         """刷新最近 WhatsApp 客户列表"""
@@ -204,44 +207,30 @@ class WhatsAppPage(QWidget):
             self.leads_table.setRowCount(len(leads))
 
             for i, lead in enumerate(leads):
-                # 名称
-                self.leads_table.setItem(
-                    i, 0, QTableWidgetItem(lead.get("name", "")[:40])
-                )
-
-                # 联系方式
-                contact = lead.get("contact", "")
-                self.leads_table.setItem(
-                    i, 1, QTableWidgetItem(contact[:50])
-                )
-
-                # 类型判断：群链接 / wa.me / 电话
+                contact = lead.get("contact", "") or ""
                 if "chat.whatsapp.com" in contact:
-                    ctype = "📱 群链接"
+                    ctype = "群链接"
                 elif "wa.me" in contact:
-                    ctype = "🔗 wa.me"
+                    ctype = "wa.me"
                 elif contact.startswith("+"):
-                    ctype = "📞 电话"
+                    ctype = "电话"
                 elif contact.startswith("http"):
-                    ctype = "🌐 网页"
+                    ctype = "网页"
                 else:
-                    ctype = "📋 其他"
-                self.leads_table.setItem(i, 2, QTableWidgetItem(ctype))
+                    ctype = "其他"
 
-                # 时间
-                self.leads_table.setItem(
-                    i, 3,
-                    QTableWidgetItem(
-                        lead.get("created_at", "")[:16].replace("T", " ")
-                    ),
-                )
+                created = str(lead.get("created_at", "") or "").replace("T", " ")[:19]
+                set_table_item_with_tooltip(self.leads_table, i, 0, lead.get("name", "") or "—")
+                set_table_item_with_tooltip(self.leads_table, i, 1, contact or "—")
+                set_table_item_with_tooltip(self.leads_table, i, 2, ctype)
+                set_table_item_with_tooltip(self.leads_table, i, 3, created or "—")
 
             # 调整行高
             for i in range(len(leads)):
                 self.leads_table.setRowHeight(i, 36)
 
-        except Exception:
-            pass
+        except Exception as e:
+            self.append_log(f"[错误] 客户列表刷新失败: {e}")
 
     def _on_goto_scrape(self):
         """跳转到获客采集页面并预选 WhatsApp"""
@@ -250,18 +239,16 @@ class WhatsAppPage(QWidget):
 
     # ── 工具 ──
 
-    def _make_stat(self, label, value, color):
-        """创建统计卡片"""
+    def _make_stat(self, label, value, accent: str):
         card = QWidget()
         card.setObjectName("stat_card")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(24, 20, 24, 20)
-        card_layout.setSpacing(8)
+        card_layout.setContentsMargins(20, 16, 20, 16)
+        card_layout.setSpacing(4)
         card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         num_lbl = QLabel(value)
-        num_lbl.setObjectName("stat_number")
-        num_lbl.setStyleSheet(f"color: {color};")
+        num_lbl.setObjectName(f"stat_{accent}")
         num_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         txt_lbl = QLabel(label)

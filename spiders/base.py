@@ -30,7 +30,7 @@ class BaseExportSpider(Spider):
 
     可选覆盖:
       - is_blocked() — 自定义封禁检测
-      - retry_blocked_request() — 封禁后重试策略
+      - retry_blocked_request() — 封禁后退避重试策略
       - on_scraped_item() — 自定义入库逻辑
     """
 
@@ -69,7 +69,19 @@ class BaseExportSpider(Spider):
             default=True,
         )
 
-        # Session 2: 轻量 HTTP — 用于 B2B 目录、公司网站等静态页面，速度极快
+        self.configure_light_session(manager, proxy=proxy)
+
+    def configure_light_session(
+        self,
+        manager: SessionManager,
+        *,
+        default: bool = False,
+        proxy: Optional[Dict] = None,
+    ) -> None:
+        """配置轻量 HTTP session，并复用全局代理设置。"""
+        if proxy is None:
+            proxy = load_proxy_config()
+
         light_kwargs: Dict[str, Any] = {}
         proxy_str = self._format_proxy(proxy)
         if proxy_str:
@@ -77,6 +89,7 @@ class BaseExportSpider(Spider):
         manager.add(
             "light",
             FetcherSession(**light_kwargs),
+            default=default,
         )
 
     # ── 入库 Hook ─────────────────────────────────────────────────────
@@ -110,8 +123,23 @@ class BaseExportSpider(Spider):
         return False
 
     async def retry_blocked_request(self, request: Request, response) -> Request:
-        """封禁后重试：增加延迟"""
-        self._emit_log(f"[重试] 请求被限，等待后重试: {request.url[:60]}")
+        """封禁后重试：指数退避后交给当前 session 重试。"""
+        from core.backoff import ExponentialBackoff
+        import asyncio
+
+        if not hasattr(self, '_backoff') or self._backoff is None:
+            self._backoff = ExponentialBackoff()
+
+        delay = self._backoff.next_delay()
+        self._emit_log(f"[退避] 等待 {delay:.1f}s 后重试: {request.url[:60]}")
+        remaining = delay
+        while remaining > 0:
+            if self._should_stop():
+                return request
+            step = min(1.0, remaining)
+            await asyncio.sleep(step)
+            remaining -= step
+
         return request
 
     # ── 联系方式提取（静态方法，同时兼容同步/异步调用） ──────────────
